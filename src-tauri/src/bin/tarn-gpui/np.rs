@@ -65,6 +65,13 @@ pub fn cubic_out(p: f32) -> f32 {
     1. - (1. - p.clamp(0., 1.)).powi(3)
 }
 
+/// A font size on a 1/4 px grid. Animated text sizes go through this: each distinct
+/// size is shaped and rasterized anew (and kept in the glyph atlas), so a size that
+/// changes every frame costs a full re-render of those glyphs every frame.
+pub fn qsize(px: f32) -> f32 {
+    (px * 4.).round() / 4.
+}
+
 pub fn lerp(a: f32, b: f32, k: f32) -> f32 {
     a + (b - a) * k
 }
@@ -163,7 +170,7 @@ pub struct NpUi {
     ly_key: Option<(bool, usize)>,
     ly_center: bool,
     ly_focus: Rc<Cell<Option<Bounds<Pixels>>>>,
-    ly_anim: Option<(f32, f32, Instant, f32)>,
+    ly_anim: Option<crate::panel::LyAnim>,
     ly_col: (f32, f32),
     ly_hover: bool,
     /// Line rows (index → top, height in window coordinates) of the last frame.
@@ -1037,44 +1044,51 @@ impl Tarn {
                 .when(center, |d| d.mx_auto())
                 .mb(px(14.))
                 .opacity(alpha);
-            // Layout copy (invisible) keeps the box; the visible text is drawn on top,
-            // scaled 1 → 1.1 from its left (or centre) edge like `transform: scale()`.
-            line = line.child(div().invisible().child(body(size_, lh, color)));
-            let scale = 1. + 0.1 * sc;
+            // `transform: scale(1 → 1.1)` from the left (or centre) edge. The size is
+            // kept on a 1/4 px grid: every new size is a new set of glyphs to shape
+            // and rasterize, and a continuous size did that every frame.
+            let scale = qsize(size_ * (1. + 0.1 * sc)) / size_;
             let shift = 4. * sc;
             let blur_r = if blur { d * 0.55 } else { 0. };
-            let overlay = |dx: f32, dy: f32, op: f32| {
-                div()
-                    .absolute()
-                    .top(px(dy - (lh * (scale - 1.)) / 2. * 0. ))
-                    .left(px(dx))
-                    .w(gpui::relative(1.))
-                    .opacity(op)
-                    .child(body(size_ * scale, lh * scale, color))
-            };
-            let _ = overlay;
-            let mut ov = div().absolute().top_0().left_0().w(gpui::relative(scale));
-            // `transform-origin: left center` (centre when aligned centre)
-            let lift = -(lh * (scale - 1.)) / 2.;
-            ov = ov.top(px(lift));
-            if center {
-                ov = ov.left(gpui::relative(-(scale - 1.) / 2.));
-            } else {
-                ov = ov.left(px(shift));
-            }
-            if blur_r > 0.05 {
-                // filter: blur() — a soft halo from offset copies.
+            // filter: blur() — a soft halo from offset copies (see below).
+            let halo = blur_r > 0.05;
+            // Lines well outside the column only need their box: drawing them (five
+            // copies each with the blur) was most of the cost of a frame.
+            let seen = prev_rows.get(&i).is_none_or(|(top, hh)| ch <= 0. || (top + hh >= ctop - ch * 0.5 && *top <= ctop + ch * 1.5));
+            let copies = |sz: f32, lh: f32| -> Vec<AnyElement> {
                 let r = blur_r * 1.3;
-                let mut stackd = div().relative().w_full();
-                for (ox, oy) in [(-r, 0.), (r, 0.), (0., -r), (0., r)] {
-                    stackd = stackd.child(div().absolute().top(px(oy)).left(px(ox)).w_full().opacity(0.26).child(body(size_ * scale, lh * scale, color)));
+                [(-r, 0.), (r, 0.), (0., -r), (0., r)]
+                    .into_iter()
+                    .map(|(ox, oy)| div().absolute().top(px(oy)).left(px(ox)).w_full().opacity(0.26).child(body(sz, lh, color)).into_any_element())
+                    .collect()
+            };
+            if !seen {
+                line = line.child(div().invisible().child(body(size_, lh, color)));
+            } else if scale <= 1.0001 {
+                // Not scaled: the text itself keeps the box (no hidden layout copy).
+                if halo {
+                    line = line.children(copies(size_, lh)).child(div().opacity(0.62).child(body(size_, lh, color)));
+                } else {
+                    line = line.child(body(size_, lh, color));
                 }
-                stackd = stackd.child(div().opacity(0.62).child(body(size_ * scale, lh * scale, color)));
-                ov = ov.child(stackd);
             } else {
-                ov = ov.child(body(size_ * scale, lh * scale, color));
+                // Layout copy (invisible) keeps the box; the visible text is drawn on
+                // top, scaled from its left (or centre) edge.
+                line = line.child(div().invisible().child(body(size_, lh, color)));
+                let (sz, slh) = (size_ * scale, lh * scale);
+                let mut ov = div().absolute().left_0().w(gpui::relative(scale)).top(px(-(lh * (scale - 1.)) / 2.));
+                if center {
+                    ov = ov.left(gpui::relative(-(scale - 1.) / 2.));
+                } else {
+                    ov = ov.left(px(shift));
+                }
+                if halo {
+                    ov = ov.child(div().relative().w_full().children(copies(sz, slh)).child(div().opacity(0.62).child(body(sz, slh, color))));
+                } else {
+                    ov = ov.child(body(sz, slh, color));
+                }
+                line = line.child(ov);
             }
-            line = line.child(ov);
             if !stat {
                 let s = ln.start_ms.unwrap_or(0) as f64 / 1000.;
                 line = line.cursor_pointer().on_click(cx.listener(move |this, _, _, cx| {
@@ -1142,17 +1156,16 @@ impl Tarn {
                 let (to, off) = target(b);
                 let dist = (to - off).abs();
                 if dist >= 1. {
-                    self.np.ly_anim = Some((off, to, Instant::now(), (450. + dist * 0.5).min(900.)));
+                    self.np.ly_anim = Some(crate::panel::LyAnim::start(off, to));
                 }
             } else {
                 window.request_animation_frame();
             }
         }
-        if let Some((from, to, t0, dur)) = self.np.ly_anim {
-            let k = (t0.elapsed().as_secs_f32() * 1000. / dur).min(1.);
-            let y = from + (to - from) * (1. - (1. - k).powi(4));
+        if let Some(a) = self.np.ly_anim.as_ref() {
+            let (y, done) = a.now(window.scale_factor());
             sc.set_offset(point(px(0.), px(-y)));
-            if k >= 1. {
+            if done {
                 self.np.ly_anim = None;
             } else {
                 window.request_animation_frame();
@@ -1823,7 +1836,8 @@ pub fn karaoke_np(text: &str, p: f64, on: Hsla, t: &Theme, glow: bool, center: b
             // while the shadow's blur is small it is a near-sharp accent copy under the
             // see-through letter (at c = 0 it is exactly that)
             let ua = 0.95 * (1. - b * 88. / 10.).max(0.);
-            let under = (glow && ua > 0.02).then(|| t.accent_a(ua));
+            // (a sung letter is opaque: nothing under it shows)
+            let under = (glow && ua > 0.02 && !(c >= 1. && on.a >= 0.999)).then(|| t.accent_a(ua));
             word = word.child(crate::panel::kchar(*ch, c, mix(on, dim, c), size, lh, 3., g, 1. + b * 0.4, under));
         }
         if wi + 1 < words.len() {

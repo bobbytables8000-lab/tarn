@@ -57,11 +57,13 @@ pub struct PanelUi {
     // ---- lyrics clock / follow ----
     pub ly_pos: f64,
     pub ly_t: Instant,
+    /// Clock error (s) being eased in after `ly_t` instead of jumping to it.
+    pub ly_slew: f64,
     pub ly_key: Option<(bool, usize)>,
     pub ly_focus: Rc<Cell<Option<Bounds<Pixels>>>>,
     pub ly_center: bool,
     pub ly_fresh: bool,
-    pub ly_anim: Option<(f32, f32, Instant, f32)>,
+    pub ly_anim: Option<LyAnim>,
 }
 
 /// Lyrics timing derived from the smooth clock (App.svelte lyGaps etc).
@@ -158,6 +160,7 @@ impl Tarn {
             inited: false,
             ly_pos: 0.,
             ly_t: Instant::now(),
+            ly_slew: 0.,
             ly_key: None,
             ly_focus: Rc::new(Cell::new(None)),
             ly_center: false,
@@ -168,22 +171,35 @@ impl Tarn {
 
     // ---- lyrics clock --------------------------------------------------------------
 
-    /// The backend position ticks coarsely; extrapolate between ticks.
+    /// The backend position ticks coarsely (5 Hz, in audio-buffer steps); run a
+    /// local clock between ticks and ease each tick's error in over `LY_SLEW` so the
+    /// lyrics never jump a few ms on a tick (that read as a stutter in the fill).
     pub fn ly_clock(&mut self, pos: f64, playing: bool) {
         let now = Instant::now();
-        let est = self.pnl.ly_pos + if playing { now.duration_since(self.pnl.ly_t).as_secs_f64() } else { 0. };
+        let est = if self.player.playing { self.ly_at(now) } else { self.pnl.ly_pos };
         let err = pos - est;
         if !playing || err.abs() > 0.35 {
             self.pnl.ly_pos = pos;
+            self.pnl.ly_slew = 0.;
         } else {
-            self.pnl.ly_pos = est + err * 0.2;
+            self.pnl.ly_pos = est;
+            self.pnl.ly_slew = err;
         }
         self.pnl.ly_t = now;
     }
 
+    /// The local clock (s) at `now` while playing.
+    fn ly_at(&self, now: Instant) -> f64 {
+        let el = now.saturating_duration_since(self.pnl.ly_t).as_secs_f64();
+        self.pnl.ly_pos + el + self.pnl.ly_slew * (el / LY_SLEW).min(1.)
+    }
+
     pub fn ly_ms(&self) -> f64 {
-        let el = if self.player.playing { self.pnl.ly_t.elapsed().as_secs_f64() } else { 0. };
-        (self.pnl.ly_pos + el) * 1000.
+        if self.player.playing {
+            self.ly_at(Instant::now()) * 1000.
+        } else {
+            self.pnl.ly_pos * 1000.
+        }
     }
 
     pub fn ly_now(&self) -> LyState {
@@ -988,17 +1004,16 @@ impl Tarn {
                 let to = (y - f32::from(vb.size.height) / 2. + f32::from(b.size.height) / 2.).clamp(0., max);
                 let dist = (to - off).abs();
                 if dist >= 1. {
-                    self.pnl.ly_anim = Some((off, to, Instant::now(), (450. + dist * 0.5).min(900.)));
+                    self.pnl.ly_anim = Some(LyAnim::start(off, to));
                 }
             } else {
                 window.request_animation_frame();
             }
         }
-        if let Some((from, to, t0, dur)) = self.pnl.ly_anim {
-            let k = (t0.elapsed().as_secs_f32() * 1000. / dur).min(1.);
-            let y = from + (to - from) * (1. - (1. - k).powi(4));
+        if let Some(a) = self.pnl.ly_anim.as_ref() {
+            let (y, done) = a.now(window.scale_factor());
             sc.set_offset(gpui::point(px(0.), px(-y)));
-            if k >= 1. {
+            if done {
                 self.pnl.ly_anim = None;
             } else {
                 window.request_animation_frame();
@@ -1063,7 +1078,7 @@ pub fn kchar(ch: char, c: f32, col: Hsla, size: f32, lh: f32, lift: f32, glow: O
                 .top(px(-(lh * (pop - 1.)) / 2.))
                 .flex()
                 .justify_center()
-                .text_size(px(size * pop))
+                .text_size(px(crate::np::qsize(size * pop)))
                 .line_height(px(lh * pop))
                 .text_color(col)
                 .child(s),
@@ -1104,5 +1119,32 @@ pub fn karaoke(text: &str, p: f64, size: f32, lh: f32, weight: f32, t: &Theme, g
 /// How much of a glyph's box its strokes cover: a blurred blob carries this share of
 /// the colour that a blurred text outline would.
 pub const GLOW_INK: f32 = 0.6;
+
+/// The lyrics follow scroll (App.svelte `easeScroll`: quartic ease-out, 450–900 ms).
+pub struct LyAnim {
+    from: f32,
+    to: f32,
+    t0: Instant,
+    dur: f32,
+}
+
+impl LyAnim {
+    pub fn start(off: f32, to: f32) -> Self {
+        let dist = (to - off).abs();
+        Self { from: off, to, t0: Instant::now(), dur: (450. + dist * 0.5).min(900.) }
+    }
+
+    /// The scroll offset now, on whole device pixels so the letters (which GPUI
+    /// draws on whole pixels) and their glow move together; and whether it's done.
+    pub fn now(&self, scale: f32) -> (f32, bool) {
+        let k = (self.t0.elapsed().as_secs_f32() * 1000. / self.dur).min(1.);
+        let y = self.from + (self.to - self.from) * (1. - (1. - k).powi(4));
+        let s = scale.max(1.);
+        ((y * s).round() / s, k >= 1.)
+    }
+}
+
+/// Seconds over which a clock correction is eased in (see `ly_clock`).
+const LY_SLEW: f64 = 0.5;
 
 pub fn _assert(_: Related) {}

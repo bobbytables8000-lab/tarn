@@ -461,31 +461,67 @@ pub fn playlist_cover(id: &str, name: &str, src: Option<&str>, covers: &[String]
 }
 
 
+/// Tooltip colours: a raised chip that stands out on every surface (the player bar,
+/// glass, the light theme), with full-strength text.
+pub fn tip_colors(t: &crate::theme::Theme) -> (Hsla, Hsla, Hsla) {
+    if t.mode == crate::theme::Mode::Light {
+        (crate::theme::hex(0x24221f), crate::theme::white_a(0.08), crate::theme::hex(0xffffff))
+    } else {
+        (crate::theme::hex(0x2e2c29), crate::theme::white_a(0.16), crate::theme::hex(0xf5f3f0))
+    }
+}
+
+/// The tooltip chip (also the slider's value tip).
+pub fn tip_chip(text: SharedString, t: &crate::theme::Theme) -> Div {
+    let (bg, edge, fg) = tip_colors(t);
+    div()
+        .px(px(TIP_PAD_X))
+        .py(px(TIP_PAD_Y))
+        .rounded(px(6.))
+        .bg(bg)
+        .border_1()
+        .border_color(edge)
+        .shadow(vec![shadow(0., 4., 16., crate::theme::black_a(0.45))])
+        .text_size(px(TIP_SIZE))
+        .line_height(px(TIP_LH))
+        .font_family(FONT)
+        .font_features(features())
+        .font_weight(fw(500.))
+        .text_color(fg)
+        .whitespace_nowrap()
+        .child(text)
+}
+
+pub const TIP_SIZE: f32 = 12.5;
+pub const TIP_LH: f32 = 16.;
+pub const TIP_PAD_X: f32 = 8.;
+pub const TIP_PAD_Y: f32 = 4.;
+
 /// Native-looking tooltip for `title="…"`.
 pub struct Tip(SharedString);
 
 impl Render for Tip {
     fn render(&mut self, _w: &mut gpui::Window, cx: &mut gpui::Context<Self>) -> impl IntoElement {
         let t = theme(cx);
-        div()
-            .px(px(8.))
-            .py(px(4.))
-            .rounded(px(6.))
-            .bg(crate::theme::mix(t.bg_elev, crate::theme::hex(0x000000), 0.92))
-            .border_1()
-            .border_color(t.line)
-            .shadow(vec![shadow(0., 4., 14., crate::theme::black_a(0.3))])
-            .text_size(px(12.))
-            .line_height(px(16.))
-            .font_family(FONT).font_features(features())
-            .text_color(t.text)
-            .child(self.0.clone())
+        // GPUI puts a tooltip 1px from the pointer's hotspot, under the cursor
+        // arrow. The gap on top clears the arrow like a native tooltip; when the
+        // tooltip flips above the pointer (near the bottom edge) the chip still
+        // sits right above it.
+        div().pt(px(20.)).pl(px(2.)).child(tip_chip(self.0.clone(), &t))
     }
 }
 
 pub fn tooltip(text: impl Into<SharedString>) -> impl Fn(&mut gpui::Window, &mut App) -> gpui::AnyView + 'static {
     let text: SharedString = text.into();
     move |_w, cx| cx.new(|_| Tip(text.clone())).into()
+}
+
+/// Width of a tooltip chip for `text` (for centring it over something).
+pub fn tip_width(text: &SharedString, window: &gpui::Window) -> f32 {
+    let font = gpui::Font { family: FONT.into(), features: features(), weight: fw(500.), ..Default::default() };
+    let run = gpui::TextRun { len: text.len(), font, color: crate::theme::hex(0xffffff), background_color: None, underline: None, strikethrough: None };
+    let w = window.text_system().shape_line(text.clone(), px(TIP_SIZE), &[run], None).width;
+    f32::from(w) + 2. * TIP_PAD_X + 2.
 }
 
 thread_local! {

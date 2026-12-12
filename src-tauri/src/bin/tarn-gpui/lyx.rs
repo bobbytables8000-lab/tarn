@@ -620,7 +620,7 @@ impl Tarn {
                     let mut wd = div().flex().items_baseline().flex_none();
                     for (ci, ch) in wchars.iter().enumerate() {
                         let on = c.head > (*woff + ci) as f32;
-                        let sz = size * bs[ci];
+                        let sz = crate::np::qsize(size * bs[ci]);
                         let ch = SharedString::from(ch.to_string());
                         let mk = move |cc: Hsla| div().text_size(px(sz)).line_height(px(sz * 1.12)).text_color(cc).child(ch.clone()).into_any_element();
                         wd = wd.child(div().mr(px(c.ls * sz)).child(if on { glowed(mk, c.on, c.glow, sz * 0.05) } else { mk(c.off) }));
@@ -642,7 +642,7 @@ impl Tarn {
                 this.line_btn(SharedString::from(format!("fe{i}")), c, i, cx)
                     .w_full()
                     .truncate()
-                    .text_size(px(fs * sc))
+                    .text_size(px(crate::np::qsize(fs * sc)))
                     .line_height(px(fs * 1.45))
                     .font_weight(fw(700.))
                     .text_color(col)
@@ -851,7 +851,7 @@ impl Tarn {
                     for (x, y, wi, gi) in &pos[ii] {
                         let g = glyphs[ii][*wi][*gi];
                         let (tx, ty, sc) = map(*x, y0 + *y);
-                        let sz = fsz * sc.max(0.2);
+                        let sz = crate::np::qsize(fsz * sc.max(0.2));
                         let on = is_cur && c.head > g.2 as f32;
                         let gw = g.1 * sz / REF;
                         let ch = SharedString::from(g.0.to_string());
@@ -1033,7 +1033,7 @@ impl Tarn {
                     let k = (*off + ci) as f32;
                     let hop = if c.karaoke { (1. - (c.head - k - 0.5).abs() / 1.6).max(0.) } else { 0. };
                     let on = c.head > k;
-                    let sz = size * (1. + hop * 0.06);
+                    let sz = crate::np::qsize(size * (1. + hop * 0.06));
                     let ch = SharedString::from(ch.to_string());
                     let mk = move |cc: Hsla| div().text_size(px(sz)).line_height(px(size * 1.42)).text_color(cc).child(ch.clone()).into_any_element();
                     let el = if on { glowed(mk, on_col, c.glow, size * 0.05) } else { mk(c.off) };

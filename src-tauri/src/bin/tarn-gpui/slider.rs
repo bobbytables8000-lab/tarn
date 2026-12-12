@@ -4,11 +4,11 @@
 use std::time::{Duration, Instant};
 
 use gpui::{
-    canvas, div, fill, point, prelude::*, px, size, App, Bounds, Context, EventEmitter, MouseButton,
+    anchored, canvas, deferred, div, fill, point, prelude::*, px, size, App, Bounds, Context, EventEmitter, MouseButton,
     MouseDownEvent, MouseMoveEvent, MouseUpEvent, PathBuilder, Pixels, ScrollEvent, Window,
 };
 
-use crate::theme::{black_a, hex, rgba8, white_a, Mode};
+use crate::theme::{black_a, rgba8, white_a, Mode};
 use crate::ui::theme;
 
 #[derive(Clone, Copy, PartialEq)]
@@ -216,7 +216,7 @@ impl Slider {
 }
 
 impl Render for Slider {
-    fn render(&mut self, _window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
+    fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
         let t = theme(cx);
         let light = t.mode == Mode::Light;
         let fill_pct = self.fill_pct();
@@ -434,31 +434,24 @@ impl Render for Slider {
                     .shadow(vec![crate::ui::shadow(0., 1., 4., black_a(0.45))]),
             );
         }
-        if tip_visible {
+        if tip_visible && self.bounds.size.width > px(0.) {
+            // Drawn above everything and outside the player bar's clip (the
+            // `tipPortal` of Slider.svelte), kept inside the window.
             let p = tip_pct.clamp(8., 92.) / 100.;
-            let label = (self.format)(tip_val);
+            let label: gpui::SharedString = (self.format)(tip_val).into();
+            let b = self.bounds;
+            let tw = crate::ui::tip_width(&label, window);
+            let th = crate::ui::TIP_LH + 2. * crate::ui::TIP_PAD_Y + 2.;
+            let x = f32::from(b.origin.x) + f32::from(b.size.width) * p - tw / 2.;
+            let y = if float_seek { f32::from(b.origin.y) + 14. } else { f32::from(b.origin.y) - 6. - th };
             root = root.child(
-                div()
-                    .absolute()
-                    .left(gpui::relative(p))
-                    .when(!float_seek, |d| d.bottom(gpui::relative(1.)).mb(px(6.)))
-                    .when(float_seek, |d| d.top(px(14.)))
-                    .child(
-                        div()
-                            .relative()
-                            .left(px(-(label.len() as f32 * 6.5 + 14.) / 2.))
-                            .px(px(7.))
-                            .py(px(3.))
-                            .rounded(px(4.))
-                            .bg(hex(0x1c1b19))
-                            .text_color(gpui::white())
-                            .text_size(px(11.))
-                            .line_height(px(14.))
-                            .font_weight(crate::ui::fw(550.))
-                            .whitespace_nowrap()
-                            .shadow(vec![crate::ui::shadow(0., 2., 8., black_a(0.4))])
-                            .child(label),
-                    ),
+                deferred(
+                    anchored()
+                        .position(point(px(x), px(y)))
+                        .snap_to_window_with_margin(px(4.))
+                        .child(crate::ui::tip_chip(label, &t)),
+                )
+                .with_priority(60),
             );
         }
         root.on_mouse_down(MouseButton::Left, cx.listener(Self::on_down))
