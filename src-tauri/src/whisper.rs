@@ -895,6 +895,7 @@ pub fn align(lines: &[String], heard: &[Word]) -> Option<Vec<u32>> {
 #[cfg(tarn_whisper)]
 mod engine {
     use super::{Seg, Word};
+    use std::ffi::c_void;
     use std::path::Path;
     use std::sync::atomic::{AtomicBool, Ordering};
     use std::sync::Arc;
@@ -906,6 +907,34 @@ mod engine {
             "best" => DtwModelPreset::LargeV3Turbo,
             _ => DtwModelPreset::Small,
         }
+    }
+
+    /// whisper.cpp asks this between steps; true stops the run.
+    unsafe extern "C" fn should_stop(ud: *mut c_void) -> bool {
+        !ud.is_null() && unsafe { (*(ud as *const AtomicBool)).load(Ordering::Relaxed) }
+    }
+
+    /// whisper.cpp's error codes say little on their own.
+    fn explain(e: whisper_rs::WhisperError) -> String {
+        match e {
+            whisper_rs::WhisperError::GenericError(c @ -6) => format!("Whisper stopped while listening to the song (error {c})"),
+            whisper_rs::WhisperError::GenericError(c @ -9..=-7) => format!("Whisper stopped while writing the words (error {c})"),
+            whisper_rs::WhisperError::GenericError(c @ -2) => format!("Whisper couldn't read the song's audio (error {c})"),
+            whisper_rs::WhisperError::GenericError(c @ -3) => format!("Whisper couldn't tell the song's language (error {c})"),
+            whisper_rs::WhisperError::GenericError(c) => format!("Whisper stopped (error {c})"),
+            other => other.to_string(),
+        }
+    }
+
+    #[cfg(test)]
+    #[test]
+    fn stop_reads_the_flag() {
+        let flag = Arc::new(AtomicBool::new(false));
+        let ud = Arc::as_ptr(&flag) as *mut c_void;
+        assert!(!unsafe { should_stop(ud) });
+        flag.store(true, Ordering::Relaxed);
+        assert!(unsafe { should_stop(ud) });
+        assert!(!unsafe { should_stop(std::ptr::null_mut()) });
     }
 
     fn threads() -> usize {
@@ -962,9 +991,17 @@ mod engine {
         p.set_print_special(false);
         p.set_print_timestamps(false);
         p.set_progress_callback_safe(move |pc: i32| progress(pc as f32 / 100.));
-        let c = cancel.clone();
-        p.set_abort_callback_safe(move || c.load(Ordering::Relaxed));
-        state.full(p, pcm).map_err(|e| if cancel.load(Ordering::Relaxed) { "cancelled".to_string() } else { e.to_string() })?;
+        // Not set_abort_callback_safe: in whisper-rs 0.16 it hands whisper.cpp a pointer of
+        // the wrong type, so the callback reads stray memory and can stop the encoder at
+        // random (error -6, seen on Windows). Point straight at the flag instead.
+        let flag = cancel.clone(); // keeps the flag alive until full() returns
+        unsafe {
+            p.set_abort_callback(Some(should_stop));
+            p.set_abort_callback_user_data(Arc::as_ptr(&flag) as *mut c_void);
+        }
+        let r = state.full(p, pcm);
+        drop(flag);
+        r.map_err(|e| if cancel.load(Ordering::Relaxed) { "cancelled".to_string() } else { explain(e) })?;
 
         let eot = ctx.token_eot();
         let mut out = Vec::new();

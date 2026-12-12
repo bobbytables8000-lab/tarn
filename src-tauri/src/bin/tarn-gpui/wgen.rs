@@ -14,6 +14,16 @@ use crate::ui::{self, BtnStyle};
 /// Model ids in the order the settings list them, with their names.
 pub const MODELS: [(&str, &str); 3] = [("fast", "Fast"), ("balanced", "Balanced"), ("best", "Best")];
 
+/// Translates a core error, keeping a trailing "(error N)" code out of the lookup.
+fn tr_err(e: &str) -> String {
+    match e.rsplit_once(" (error ") {
+        Some((msg, code)) if code.ends_with(')') => {
+            format!("{} {}", tr(msg), trf("(error {c})", &[("c", code.trim_end_matches(')'))]))
+        }
+        _ => tr(e),
+    }
+}
+
 pub fn model_name(id: &str) -> &'static str {
     MODELS.iter().find(|(m, _)| *m == id).map(|(_, n)| *n).unwrap_or("Balanced")
 }
@@ -89,7 +99,7 @@ impl Tarn {
         }
         self.call::<()>("whisper_generate", json!({ "id": id }), cx, |this, r, cx| {
             if let Err(e) = r {
-                this.toast(trf("Whisper couldn't make lyrics: {e}", &[("e", &tr(&e))]), ToastKind::Error, 5000, cx);
+                this.toast(trf("Whisper couldn't make lyrics: {e}", &[("e", &tr_err(&e))]), ToastKind::Error, 5000, cx);
                 this.whisper_refresh(cx);
             }
         });
@@ -127,7 +137,7 @@ impl Tarn {
                     }
                     "error" if !here => {
                         let e = j.error.clone().unwrap_or_default();
-                        self.toast(trf("Whisper couldn't make lyrics: {e}", &[("e", &tr(&e))]), ToastKind::Error, 5000, cx);
+                        self.toast(trf("Whisper couldn't make lyrics: {e}", &[("e", &tr_err(&e))]), ToastKind::Error, 5000, cx);
                     }
                     _ => {}
                 }
@@ -241,7 +251,7 @@ impl Tarn {
             col = col.child(ui::txt(13., 18., 400., lk.dim).child(note));
         }
         if let Some(e) = err {
-            col = col.child(ui::txt(13., 18., 500., lk.danger).child(trf("Whisper couldn't make lyrics: {e}", &[("e", &tr(&e))])));
+            col = col.child(ui::txt(13., 18., 500., lk.danger).child(trf("Whisper couldn't make lyrics: {e}", &[("e", &tr_err(&e))])));
         }
         if busy {
             col = col.child(ui::txt(13., 18., 400., lk.dim).child(tr("Whisper is working on another song")));
