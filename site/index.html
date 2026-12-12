@@ -52,7 +52,25 @@
     header.stuck { border-color: var(--line); }
     header .wrap { display: flex; align-items: center; justify-content: space-between; padding: 16px 0; }
     .brand { display: flex; align-items: center; gap: 12px; color: var(--text); font-weight: 700; font-size: 18px; text-decoration: none; }
-    .brand img { width: 36px; height: 36px; border-radius: 9px; }
+    .brand .mark { width: 36px; height: 36px; }
+
+    /* logo mark: the mountains draw in, then the water */
+    .mark { display: block; flex: none; overflow: visible; }
+    .mark path { fill: none; }
+    .mark .m { stroke: #f9f5ea; stroke-width: 31; stroke-linejoin: miter; stroke-miterlimit: 10; }
+    .mark .w { stroke: #d3913d; stroke-width: 13.2; stroke-linecap: round; }
+    .mark.pre path { opacity: 0; }
+    .mark.draw path { stroke-dasharray: 1; animation: mark-draw .95s cubic-bezier(.65, 0, .35, 1) both; }
+    .mark.draw .w { animation-duration: .8s; animation-delay: .5s; }
+    @keyframes mark-draw {
+      from { stroke-dashoffset: 1; opacity: 0; }
+      1% { opacity: 1; }
+      to { stroke-dashoffset: 0; opacity: 1; }
+    }
+    @media (prefers-reduced-motion: reduce) {
+      .mark.pre path { opacity: 1; }
+      .mark.draw path { animation: none; stroke-dasharray: none; }
+    }
     nav { display: flex; gap: 22px; font-size: 14px; font-weight: 550; }
     nav a { color: var(--text-2); }
     nav a:hover { color: var(--text); text-decoration: none; }
@@ -141,7 +159,7 @@
     .final h2 { font-size: clamp(36px, 6vw, 70px); letter-spacing: -0.04em; line-height: 1.02; margin: 0 0 16px; }
     .final p { color: var(--text-2); max-width: 520px; margin: 0 auto 30px; font-size: 18px; }
     .final .logo3d { width: 120px; height: 120px; margin: 0 auto 28px; perspective: 700px; }
-    .final .logo3d img { width: 100%; height: 100%; border-radius: 28px; transform: rotateY(var(--ly, 0deg)) rotateX(var(--lx, 0deg));
+    .final .logo3d .mark { width: 100%; height: 100%; border-radius: 28px; transform: rotateY(var(--ly, 0deg)) rotateX(var(--lx, 0deg));
       box-shadow: 0 20px 50px rgba(0,0,0,.5); transition: transform .15s linear; }
 
     footer { border-top: 1px solid var(--line); padding: 28px 0 48px; display: flex; justify-content: space-between; gap: 16px; flex-wrap: wrap; color: var(--text-3); font-size: 13px; }
@@ -178,7 +196,7 @@
   <header id="top">
     <div class="wrap">
       <a class="brand" href="./">
-        <img src="logo.png" alt="" width="36" height="36" />
+        <svg class="mark draw" viewBox="0 0 512 512" width="36" height="36" aria-hidden="true" focusable="false"><path class="m" pathLength="1" d="M48.5 308.8 L153.4 183 L231.5 272.7 L331.4 144.8 L460.3 305.9"/><path class="w" pathLength="1" d="M36 372 H62 C85 372 100 352.5 122 352.5 C146 352.5 165 384 190 384 C216 384 240 349 266 349 C293 349 312 384 338 384 C362 384 380 358.5 402 358.5 C424 358.5 436 372 456 372 H476"/></svg>
         Tarn
       </a>
       <nav>
@@ -296,7 +314,7 @@
 
     <section class="final">
       <div class="wrap">
-        <div class="logo3d" id="logo3d"><img src="logo.png" alt="Tarn" /></div>
+        <div class="logo3d" id="logo3d"><svg class="mark" viewBox="0 0 512 512" width="120" height="120" role="img" aria-label="Tarn"><path class="m" pathLength="1" d="M48.5 308.8 L153.4 183 L231.5 272.7 L331.4 144.8 L460.3 305.9"/><path class="w" pathLength="1" d="M36 372 H62 C85 372 100 352.5 122 352.5 C146 352.5 165 384 190 384 C216 384 240 349 266 349 C293 349 312 384 338 384 C362 384 380 358.5 402 358.5 C424 358.5 436 372 456 372 H476"/></svg></div>
         <h2 class="rv">Hear it <span class="grad">your way.</span></h2>
         <p class="rv">Grab the latest build for your system. It updates itself from then on.</p>
         <div class="cta rv">
@@ -337,7 +355,7 @@
 
       const bar = $('#bar'), header = $('#top'), rig = $('#rig'), stage = $('#stage');
       const story = $('#tour'), steps = $$('.step'), dots = $$('#dots span'), imgs = $$('#card3 img'), card3 = $('#card3');
-      const band = $$('#rowimgs .tilt'), logo = $('#logo3d img');
+      const band = $$('#rowimgs .tilt'), logo = $('#logo3d .mark');
       let pointer = { x: 0, y: 0 };
 
       function onScroll() {
@@ -380,6 +398,19 @@
       onScroll();
 
       if (reduce) return;
+
+      // logo: draw again when the pointer comes back to it
+      const redraw = (el) => { el.classList.remove('draw'); void el.getBoundingClientRect(); el.classList.add('draw'); };
+      const brandMark = $('.brand .mark');
+      $('.brand').addEventListener('pointerenter', () => redraw(brandMark));
+
+      // the big logo near the end draws itself when it scrolls into view
+      logo.classList.add('pre');
+      const lio = new IntersectionObserver((es) => {
+        if (es.some((e) => e.isIntersecting)) { logo.classList.replace('pre', 'draw'); lio.disconnect(); }
+      }, { threshold: 0.6 });
+      lio.observe(logo);
+      logo.addEventListener('pointerenter', () => { if (!logo.classList.contains('pre')) redraw(logo); });
 
       // mouse parallax (hero + logo)
       addEventListener('pointermove', (e) => {

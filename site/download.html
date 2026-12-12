@@ -24,7 +24,25 @@
     header .wrap { display: flex; align-items: center; justify-content: space-between; padding: 16px 0; }
     .brand { display: flex; align-items: center; gap: 12px; color: var(--text); font-weight: 700; font-size: 18px; }
     .brand:hover { text-decoration: none; }
-    .brand img { width: 36px; height: 36px; border-radius: 9px; }
+    .brand .mark { width: 36px; height: 36px; }
+
+    /* logo mark: the mountains draw in, then the water */
+    .mark { display: block; flex: none; overflow: visible; }
+    .mark path { fill: none; }
+    .mark .m { stroke: #f9f5ea; stroke-width: 31; stroke-linejoin: miter; stroke-miterlimit: 10; }
+    .mark .w { stroke: #d3913d; stroke-width: 13.2; stroke-linecap: round; }
+    .mark.pre path { opacity: 0; }
+    .mark.draw path { stroke-dasharray: 1; animation: mark-draw .95s cubic-bezier(.65, 0, .35, 1) both; }
+    .mark.draw .w { animation-duration: .8s; animation-delay: .5s; }
+    @keyframes mark-draw {
+      from { stroke-dashoffset: 1; opacity: 0; }
+      1% { opacity: 1; }
+      to { stroke-dashoffset: 0; opacity: 1; }
+    }
+    @media (prefers-reduced-motion: reduce) {
+      .mark.pre path { opacity: 1; }
+      .mark.draw path { animation: none; stroke-dasharray: none; }
+    }
     nav { display: flex; gap: 22px; font-size: 14px; font-weight: 550; }
     nav a { color: var(--text-2); } nav a:hover { color: var(--text); text-decoration: none; }
     nav a.cur { color: var(--text); }
@@ -76,7 +94,7 @@
 <body>
   <header>
     <div class="wrap">
-      <a class="brand" href="./"><img src="logo.png" alt="" width="36" height="36" /> Tarn</a>
+      <a class="brand" href="./"><svg class="mark draw" viewBox="0 0 512 512" width="36" height="36" aria-hidden="true" focusable="false"><path class="m" pathLength="1" d="M48.5 308.8 L153.4 183 L231.5 272.7 L331.4 144.8 L460.3 305.9"/><path class="w" pathLength="1" d="M36 372 H62 C85 372 100 352.5 122 352.5 C146 352.5 165 384 190 384 C216 384 240 349 266 349 C293 349 312 384 338 384 C362 384 380 358.5 402 358.5 C424 358.5 436 372 456 372 H476"/></svg> Tarn</a>
       <nav>
         <a href="./">Home</a>
         <a class="cur" href="download">Download</a>
@@ -139,6 +157,13 @@
   </main>
 
   <script>
+    // logo: draw again when the pointer comes back to it
+    if (!matchMedia('(prefers-reduced-motion: reduce)').matches) {
+      const mark = document.querySelector('.brand .mark');
+      document.querySelector('.brand').addEventListener('pointerenter', () => {
+        mark.classList.remove('draw'); void mark.getBoundingClientRect(); mark.classList.add('draw');
+      });
+    }
     (() => {
       const REPO = 'rexsystems/tarn';
       const RELEASES = `https://github.com/${REPO}/releases`;
