@@ -10,7 +10,7 @@ A fast, self-contained player for Linux, Windows and macOS. Sign in with Google,
 [![Latest release](https://img.shields.io/github/v/release/rexsystems/tarn?include_prereleases&label=release&color=e0a45a&labelColor=181715)](https://github.com/rexsystems/tarn/releases/latest)
 [![License](https://img.shields.io/badge/license-GPL--3.0-e0a45a?labelColor=181715)](LICENSE)
 [![Platforms](https://img.shields.io/badge/Linux%20%C2%B7%20Windows%20%C2%B7%20macOS-e0a45a?labelColor=181715)](https://github.com/rexsystems/tarn/releases/latest)
-[![Built with](https://img.shields.io/badge/Tauri%202%20%C2%B7%20Rust%20%C2%B7%20Svelte-e0a45a?labelColor=181715)](#build-from-source)
+[![Built with](https://img.shields.io/badge/Rust%20%C2%B7%20GPUI-e0a45a?labelColor=181715)](#build-from-source)
 
 [**Download**](https://github.com/rexsystems/tarn/releases/latest) · [Features](#features) · [Build from source](#build-from-source)
 
@@ -27,7 +27,7 @@ A fast, self-contained player for Linux, Windows and macOS. Sign in with Google,
 - **Nothing else to install.** Audio is decoded inside the app, and a current yt-dlp is bundled and kept up to date. No ffmpeg, no extra tools.
 - **Works with or without an account.** Play without signing in, or sign in to get your library, likes and playlists.
 - **Picks up where you left off.** The track and position, queue, volume, shuffle and repeat, the page you were on, and the window itself all come back on launch.
-- **Light and quick.** Tauri, Rust and Svelte instead of a bundled browser.
+- **Light and quick.** The desktop app is Rust, drawn natively with GPUI. No bundled browser, no webview.
 
 <div align="center">
 <img src="docs/playing.png" width="860" alt="Tarn playing a track">
@@ -102,32 +102,38 @@ Then in Tarn open **Settings → Listen together**, pick the server (or use the 
 
 ## Build from source
 
-You need Rust 1.77 or newer, Node.js 20 or newer, [pnpm](https://pnpm.io) 12, and on Linux the Tauri system libraries:
+The desktop app is the GPUI app in `src-tauri/src/bin/tarn-gpui/`. You need Rust 1.95 or newer, Node.js 20 or newer and [pnpm](https://pnpm.io) 12. On Linux you also need these system libraries:
 
 ```sh
 # Fedora
-sudo dnf install webkit2gtk4.1-devel gtk3-devel libappindicator-gtk3-devel librsvg2-devel patchelf openssl-devel alsa-lib-devel
+sudo dnf install webkit2gtk4.1-devel gtk3-devel libappindicator-gtk3-devel librsvg2-devel openssl-devel alsa-lib-devel dbus-devel pkgconf-pkg-config libxkbcommon-devel libxkbcommon-x11-devel libX11-devel libxcb-devel wayland-devel wayland-protocols-devel vulkan-loader-devel mesa-libEGL-devel fontconfig-devel freetype-devel nasm
 
 # Debian / Ubuntu
-sudo apt install libwebkit2gtk-4.1-dev libgtk-3-dev libayatana-appindicator3-dev librsvg2-dev patchelf libssl-dev libasound2-dev
+sudo apt install libwebkit2gtk-4.1-dev libgtk-3-dev libayatana-appindicator3-dev librsvg2-dev libssl-dev libasound2-dev libdbus-1-dev pkg-config libxkbcommon-dev libxkbcommon-x11-dev libx11-xcb-dev libxcb-xkb-dev libwayland-dev wayland-protocols libvulkan-dev libegl-dev libfontconfig-dev libfreetype-dev nasm
 ```
 
 Then:
 
 ```sh
 pnpm install
-pnpm run tauri dev      # development session
-pnpm run tauri build    # packages land in src-tauri/target/release/bundle/
+pnpm run build          # web UI, still used by the Google sign-in window
+cd src-tauri
+cargo run --release --features native --bin tarn-gpui
 ```
 
-The build downloads an official [yt-dlp](https://github.com/yt-dlp/yt-dlp) sidecar automatically. End users of the packages don't need it.
+Installers are made the way the release workflow makes them: `node .github/use-gpui-desktop.mjs` points the `tarn` binary at the GPUI app (it edits `Cargo.toml` and moves files, so use a throwaway checkout), then `pnpm run tauri build --features native` puts the packages in `src-tauri/target/release/bundle/`. On Linux that step also needs `patchelf`.
+
+The Android and iOS apps are still the Tauri app with the Svelte UI: `pnpm exec tauri android build` or `pnpm exec tauri ios build`.
+
+Tarn downloads an official [yt-dlp](https://github.com/yt-dlp/yt-dlp) the first time it needs one and keeps it up to date. End users don't need to install it.
 
 ## Project layout
 
 | Path | What's in it |
 | --- | --- |
-| `src/` | Svelte frontend: UI, player controls, lists and settings. |
-| `src-tauri/src/` | Rust backend: playback, decoding, streams, YouTube Music API access, equalizer, downloads, integrations. |
+| `src-tauri/src/bin/tarn-gpui/` | Desktop app, drawn natively with GPUI: UI, player controls, lists and settings. |
+| `src-tauri/src/` | Rust backend shared by every app: playback, decoding, streams, YouTube Music API access, equalizer, downloads, integrations. |
+| `src/` | Svelte UI for the Android and iOS apps, Tarn Server in the browser and the sign-in window. |
 | `server/` | Self-hosted Listen Along relay (Rust + Docker). |
 | `site/` | The static website, including the download page. |
 | `scripts/` | Build helpers. |
@@ -136,7 +142,7 @@ The build downloads an official [yt-dlp](https://github.com/yt-dlp/yt-dlp) sidec
 
 ## Contributing
 
-Issues and pull requests are welcome. For a change to the player or the backend, run `pnpm run tauri dev` and try it in the real app before opening a PR.
+Issues and pull requests are welcome. For a change to the player or the backend, run the GPUI app (`cargo run --features native --bin tarn-gpui` in `src-tauri/`) and try it for real before opening a PR.
 
 ## Disclaimer
 
