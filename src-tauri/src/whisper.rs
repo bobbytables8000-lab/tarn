@@ -1,0 +1,1011 @@
+//! Lyrics made on this computer with Whisper (whisper.cpp) when YouTube Music
+//! and LRCLIB have nothing synced for a song.
+//!
+//! - No lyrics at all: the song is transcribed and each phrase becomes a timed
+//!   line.
+//! - Plain (unsynced) lyrics: the song is transcribed and the known lines are
+//!   matched to the words Whisper heard, so the real text gets timings.
+//!
+//! The model (a ggml file from the whisper.cpp project) is downloaded once on
+//! first use into `<data dir>/whisper/models`; results are kept per video id in
+//! `<data dir>/whisper/lyrics`, so a song is only ever processed once.
+//!
+//! The engine is built only with the `whisper` feature (desktop GPUI app) and
+//! not on Windows ARM64 (ggml needs clang there); elsewhere `available()` is
+//! false and the commands answer with an error.
+
+use std::path::{Path, PathBuf};
+use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
+use std::sync::{Arc, OnceLock};
+
+use parking_lot::Mutex;
+use serde::{Deserialize, Serialize};
+
+use crate::models::{LyricLine, Lyrics};
+
+/// Bumped when the output changes so old results are made again.
+const VERSION: u32 = 1;
+/// Longer than this is a mix or a podcast, not a song.
+const MAX_SECS: f64 = 20.0 * 60.0;
+/// Lines longer than this (characters) are split at a word.
+const MAX_LINE: usize = 44;
+const MODEL_BASE: &str = "https://huggingface.co/ggerganov/whisper.cpp/resolve/main";
+
+pub struct ModelSpec {
+    pub id: &'static str,
+    pub file: &'static str,
+    /// Download size, MB (shown before downloading).
+    pub mb: u32,
+}
+
+/// Multilingual models, smallest first. "balanced" is the default.
+pub const MODELS: [ModelSpec; 3] = [
+    ModelSpec { id: "fast", file: "ggml-base-q5_1.bin", mb: 57 },
+    ModelSpec { id: "balanced", file: "ggml-small-q5_1.bin", mb: 181 },
+    ModelSpec { id: "best", file: "ggml-large-v3-turbo-q5_0.bin", mb: 547 },
+];
+
+pub fn spec(id: &str) -> &'static ModelSpec {
+    MODELS.iter().find(|m| m.id == id).unwrap_or(&MODELS[1])
+}
+
+/// True when this build can run Whisper.
+pub fn available() -> bool {
+    cfg!(tarn_whisper)
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize, Default, PartialEq)]
+pub struct ModelInfo {
+    pub id: String,
+    pub mb: u32,
+    pub downloaded: bool,
+}
+
+/// The one generation that runs at a time.
+#[derive(Debug, Clone, Serialize, Deserialize, Default, PartialEq)]
+pub struct Job {
+    /// Video id.
+    pub id: String,
+    pub model: String,
+    /// "model" (downloading it) | "audio" (getting the song) | "listen"
+    /// (transcribing) | "done" | "error" | "cancelled"
+    pub phase: String,
+    /// 0..=1 within the phase (model download and listening).
+    pub progress: f32,
+    /// Timing known lyrics rather than writing new ones.
+    #[serde(default)]
+    pub align: bool,
+    pub error: Option<String>,
+}
+
+impl Job {
+    pub fn running(&self) -> bool {
+        matches!(self.phase.as_str(), "model" | "audio" | "listen")
+    }
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize, Default, PartialEq)]
+pub struct Status {
+    pub available: bool,
+    pub models: Vec<ModelInfo>,
+    pub job: Option<Job>,
+    /// Songs with Whisper lyrics kept on disk.
+    #[serde(default)]
+    pub cached: usize,
+}
+
+struct Gen {
+    dir: PathBuf,
+    job: Mutex<Option<Job>>,
+    cancel: Mutex<Arc<AtomicBool>>,
+    token: AtomicU64,
+}
+
+static GEN: OnceLock<Gen> = OnceLock::new();
+
+pub fn init(data_dir: &Path) {
+    let dir = data_dir.join("whisper");
+    let _ = std::fs::create_dir_all(dir.join("models"));
+    let _ = std::fs::create_dir_all(dir.join("lyrics"));
+    let _ = GEN.set(Gen {
+        dir,
+        job: Mutex::new(None),
+        cancel: Mutex::new(Arc::new(AtomicBool::new(false))),
+        token: AtomicU64::new(0),
+    });
+}
+
+fn gen() -> Option<&'static Gen> {
+    GEN.get()
+}
+
+fn model_path(g: &Gen, m: &ModelSpec) -> PathBuf {
+    g.dir.join("models").join(m.file)
+}
+
+fn lyrics_path(g: &Gen, id: &str) -> PathBuf {
+    let safe: String = id.chars().filter(|c| c.is_ascii_alphanumeric() || *c == '-' || *c == '_').collect();
+    g.dir.join("lyrics").join(format!("{safe}.json"))
+}
+
+pub fn status() -> Status {
+    let Some(g) = gen() else { return Status::default() };
+    let models = MODELS
+        .iter()
+        .map(|m| ModelInfo { id: m.id.into(), mb: m.mb, downloaded: model_path(g, m).is_file() })
+        .collect();
+    let cached = std::fs::read_dir(g.dir.join("lyrics")).map(|d| d.flatten().count()).unwrap_or(0);
+    Status { available: available(), models, job: g.job.lock().clone(), cached }
+}
+
+#[derive(Serialize, Deserialize)]
+struct Saved {
+    v: u32,
+    lyrics: Lyrics,
+}
+
+/// Whisper lyrics made earlier for this video, if any.
+pub fn cached(id: &str) -> Option<Lyrics> {
+    let g = gen()?;
+    let s: Saved = serde_json::from_slice(&std::fs::read(lyrics_path(g, id)).ok()?).ok()?;
+    (s.v == VERSION && !s.lyrics.lines.is_empty()).then_some(s.lyrics)
+}
+
+fn save(id: &str, l: &Lyrics) {
+    if let Some(g) = gen() {
+        let s = Saved { v: VERSION, lyrics: l.clone() };
+        if let Ok(b) = serde_json::to_vec(&s) {
+            let _ = std::fs::write(lyrics_path(g, id), b);
+        }
+    }
+}
+
+/// Drop the Whisper lyrics of one song.
+pub fn forget(id: &str) {
+    if let Some(g) = gen() {
+        let _ = std::fs::remove_file(lyrics_path(g, id));
+    }
+}
+
+/// Drop every song's Whisper lyrics.
+pub fn clear_cache() {
+    if let Some(g) = gen() {
+        if let Ok(d) = std::fs::read_dir(g.dir.join("lyrics")) {
+            for e in d.flatten() {
+                let _ = std::fs::remove_file(e.path());
+            }
+        }
+    }
+}
+
+pub fn delete_model(id: &str) {
+    if let Some(g) = gen() {
+        let m = spec(id);
+        let busy = g.job.lock().as_ref().is_some_and(|j| j.running() && j.model == m.id);
+        if !busy {
+            let _ = std::fs::remove_file(model_path(g, m));
+        }
+    }
+}
+
+pub fn cancel() {
+    if let Some(g) = gen() {
+        g.cancel.lock().store(true, Ordering::Relaxed);
+    }
+}
+
+pub type Emit = Arc<dyn Fn(&Status) + Send + Sync>;
+
+/// Updates the job of run `token` (ignored once another run replaced it) and
+/// tells the UI, at most once per percent of progress.
+struct Reporter {
+    token: u64,
+    emit: Emit,
+    last: Mutex<(String, f32)>,
+}
+
+impl Reporter {
+    fn set(&self, phase: &str, progress: f32, error: Option<String>) {
+        let Some(g) = gen() else { return };
+        {
+            let mut last = self.last.lock();
+            if last.0 == phase && (progress - last.1).abs() < 0.01 && error.is_none() {
+                return;
+            }
+            *last = (phase.to_string(), progress);
+        }
+        if g.token.load(Ordering::SeqCst) != self.token {
+            return;
+        }
+        {
+            let mut j = g.job.lock();
+            let Some(j) = j.as_mut() else { return };
+            j.phase = phase.into();
+            j.progress = progress.clamp(0., 1.);
+            j.error = error;
+        }
+        (self.emit)(&status());
+    }
+}
+
+/// Start making lyrics for `id` in the background. `plain` are known
+/// unsynced lyrics to time, if any. Replaces a run for another song.
+pub fn start(
+    ytm: Arc<crate::ytm::Ytm>,
+    id: String,
+    model: String,
+    plain: Option<Lyrics>,
+    duration: Option<f64>,
+    emit: Emit,
+) -> Result<(), String> {
+    let g = gen().ok_or("Whisper isn't ready")?;
+    if !available() {
+        return Err("Whisper lyrics aren't available on this device".into());
+    }
+    if duration.is_some_and(|d| d > MAX_SECS) {
+        return Err("This is too long for Whisper lyrics".into());
+    }
+    {
+        let j = g.job.lock();
+        if j.as_ref().is_some_and(|j| j.running() && j.id == id) {
+            return Ok(());
+        }
+    }
+    let model = spec(&model).id.to_string();
+    let flag = Arc::new(AtomicBool::new(false));
+    {
+        let mut c = g.cancel.lock();
+        c.store(true, Ordering::Relaxed);
+        *c = flag.clone();
+    }
+    let token = g.token.fetch_add(1, Ordering::SeqCst) + 1;
+    let plain = plain.filter(|l| !l.synced && l.lines.iter().any(|x| !x.text.trim().is_empty()));
+    *g.job.lock() = Some(Job {
+        id: id.clone(),
+        model: model.clone(),
+        phase: "audio".into(),
+        progress: 0.,
+        align: plain.is_some(),
+        error: None,
+    });
+    let rep = Arc::new(Reporter { token, emit: emit.clone(), last: Mutex::new((String::new(), -1.)) });
+    emit(&status());
+    tauri::async_runtime::spawn(async move {
+        let r = run(&ytm, &id, &model, plain, &flag, &rep).await;
+        match r {
+            Ok(l) => {
+                save(&id, &l);
+                crate::diag::log(format!("whisper: {id} {} lines ({model})", l.lines.len()));
+                rep.set("done", 1., None);
+            }
+            Err(_) if flag.load(Ordering::Relaxed) => rep.set("cancelled", 0., None),
+            Err(e) => {
+                crate::diag::soft_fail("whisper", format!("{id}: {e}"));
+                rep.set("error", 0., Some(e));
+            }
+        }
+    });
+    Ok(())
+}
+
+async fn run(
+    ytm: &Arc<crate::ytm::Ytm>,
+    id: &str,
+    model: &str,
+    plain: Option<Lyrics>,
+    cancel: &Arc<AtomicBool>,
+    rep: &Arc<Reporter>,
+) -> Result<Lyrics, String> {
+    let g = gen().ok_or("Whisper isn't ready")?;
+    let m = spec(model);
+    let path = model_path(g, m);
+    if !path.is_file() {
+        rep.set("model", 0., None);
+        download_model(m, &path, cancel, rep).await?;
+    }
+    rep.set("audio", 0., None);
+    let bytes = song_audio(ytm, id).await?;
+    if cancel.load(Ordering::Relaxed) {
+        return Err("cancelled".into());
+    }
+    rep.set("listen", 0., None);
+    let (cancel2, rep2, model) = (cancel.clone(), rep.clone(), m.id);
+    let segs = tauri::async_runtime::spawn_blocking(move || -> Result<Vec<Seg>, String> {
+        let pcm = decode_16k(bytes)?;
+        if pcm.len() as f64 / 16000. > MAX_SECS {
+            return Err("This is too long for Whisper lyrics".into());
+        }
+        engine::transcribe(&path, model, &pcm, &cancel2, move |p| rep2.set("listen", p, None))
+    })
+    .await
+    .map_err(|e| e.to_string())??;
+    let segs = clean_segments(segs);
+    match plain {
+        Some(p) => {
+            let texts: Vec<String> = p.lines.iter().map(|l| l.text.clone()).collect();
+            let words: Vec<Word> = segs.iter().flat_map(|s| s.words.iter().cloned()).collect();
+            let starts = align(&texts, &words).ok_or("Whisper couldn't follow the vocals in this song")?;
+            let lines = texts
+                .into_iter()
+                .zip(starts)
+                .filter(|(t, _)| !t.trim().is_empty())
+                .map(|(text, s)| LyricLine { text, start_ms: Some(s) })
+                .collect();
+            Ok(Lyrics { source: p.source, lines, synced: true, generated: Some("whisper-sync".into()) })
+        }
+        None => {
+            let lines = to_lines(&segs);
+            if lines.len() < 2 {
+                return Err("Whisper didn't hear any words in this song".into());
+            }
+            Ok(Lyrics { source: None, lines, synced: true, generated: Some("whisper".into()) })
+        }
+    }
+}
+
+/// The song's audio: from the cache, else downloaded (and cached for playing).
+async fn song_audio(ytm: &Arc<crate::ytm::Ytm>, id: &str) -> Result<Vec<u8>, String> {
+    if let Some(b) = ytm.cache.read_complete(id) {
+        return Ok(b);
+    }
+    ytm.prefetch(id).await;
+    if let Some(b) = ytm.cache.read_complete(id) {
+        return Ok(b);
+    }
+    let stream = ytm.stream(id).await.map_err(|e| e.to_string())?;
+    let body = ytm.fetch_audio(&stream).await.map_err(|e| e.to_string())?;
+    Ok(body.as_ref().clone())
+}
+
+async fn download_model(m: &ModelSpec, path: &Path, cancel: &AtomicBool, rep: &Reporter) -> Result<(), String> {
+    use std::io::Write;
+    let http = reqwest::Client::builder()
+        .connect_timeout(std::time::Duration::from_secs(20))
+        .user_agent(concat!("tarn/", env!("CARGO_PKG_VERSION")))
+        .build()
+        .map_err(|e| e.to_string())?;
+    let url = format!("{MODEL_BASE}/{}", m.file);
+    let mut resp = http.get(&url).send().await.and_then(|r| r.error_for_status()).map_err(|e| format!("Couldn't download the Whisper model ({e})"))?;
+    let total = resp.content_length().unwrap_or(m.mb as u64 * 1024 * 1024);
+    let part = path.with_extension("part");
+    let mut f = std::fs::File::create(&part).map_err(|e| e.to_string())?;
+    let mut got = 0u64;
+    let mut head = Vec::new();
+    loop {
+        if cancel.load(Ordering::Relaxed) {
+            drop(f);
+            let _ = std::fs::remove_file(&part);
+            return Err("cancelled".into());
+        }
+        let next = tokio::time::timeout(std::time::Duration::from_secs(45), resp.chunk()).await;
+        let chunk = match next {
+            Ok(Ok(Some(c))) => c,
+            Ok(Ok(None)) => break,
+            Ok(Err(e)) => {
+                let _ = std::fs::remove_file(&part);
+                return Err(format!("Couldn't download the Whisper model ({e})"));
+            }
+            Err(_) => {
+                let _ = std::fs::remove_file(&part);
+                return Err("The Whisper model download stalled".into());
+            }
+        };
+        if head.len() < 4 {
+            head.extend_from_slice(&chunk[..chunk.len().min(4 - head.len())]);
+        }
+        crate::netstats::add(crate::netstats::Kind::Other, chunk.len());
+        f.write_all(&chunk).map_err(|e| e.to_string())?;
+        got += chunk.len() as u64;
+        rep.set("model", got as f32 / total.max(1) as f32, None);
+    }
+    f.flush().map_err(|e| e.to_string())?;
+    drop(f);
+    // ggml files start with the magic 0x67676d6c ("lmgg" on disk).
+    let complete = resp.content_length().is_none_or(|n| n == got);
+    if !complete || head != b"lmgg" {
+        let _ = std::fs::remove_file(&part);
+        return Err("The Whisper model download was incomplete".into());
+    }
+    std::fs::rename(&part, path).map_err(|e| e.to_string())
+}
+
+// ---- audio -------------------------------------------------------------------------
+
+/// Decode a whole song to 16 kHz mono floats (what Whisper takes).
+fn decode_16k(bytes: Vec<u8>) -> Result<Vec<f32>, String> {
+    use rodio::Source;
+    let mut src = crate::decode::open(crate::decode::GrowingBody::from_complete(bytes), 0.0).map_err(|e| e.to_string())?;
+    let sr = src.sample_rate().max(1);
+    let ch = src.channels().max(1) as usize;
+    let mut f = vec![0i16; ch];
+    let mut mono = Vec::new();
+    while let crate::transition::FrameRes::Ok = crate::mix::pull_raw(&mut src, &mut f) {
+        let s: i32 = f.iter().map(|&v| v as i32).sum();
+        mono.push(s as f32 / (ch as f32 * 32768.));
+    }
+    if mono.len() < sr as usize {
+        return Err("Couldn't read the song's audio".into());
+    }
+    Ok(resample(&mono, sr, 16000))
+}
+
+/// Band-limited resampling (windowed sinc, polyphase table).
+pub fn resample(x: &[f32], from: u32, to: u32) -> Vec<f32> {
+    if from == to || x.is_empty() {
+        return x.to_vec();
+    }
+    const PHASES: usize = 256;
+    const ZC: f64 = 12.; // zero crossings each side
+    let ratio = from as f64 / to as f64;
+    // Cutoff just under the lower Nyquist, in input samples.
+    let fc = 0.95 / ratio.max(1.);
+    let half = (ZC / fc).ceil() as isize;
+    let taps = (2 * half + 1) as usize;
+    let mut table = vec![0f32; PHASES * taps];
+    for p in 0..PHASES {
+        let frac = p as f64 / PHASES as f64;
+        let mut sum = 0.;
+        for k in 0..taps {
+            let t = (k as isize - half) as f64 - frac;
+            let sinc = if t.abs() < 1e-9 { 1. } else { (std::f64::consts::PI * fc * t).sin() / (std::f64::consts::PI * fc * t) };
+            let w = t / (half as f64 + 1.);
+            let win = if w.abs() >= 1. { 0. } else { 0.42 + 0.5 * (std::f64::consts::PI * w).cos() + 0.08 * (2. * std::f64::consts::PI * w).cos() };
+            let v = fc * sinc * win;
+            table[p * taps + k] = v as f32;
+            sum += v;
+        }
+        // Unity gain at DC for every phase.
+        for k in 0..taps {
+            table[p * taps + k] /= sum as f32;
+        }
+    }
+    let n_out = ((x.len() as f64) / ratio).floor() as usize;
+    let mut out = Vec::with_capacity(n_out);
+    for n in 0..n_out {
+        let pos = n as f64 * ratio;
+        let i = pos.floor() as isize;
+        let p = (((pos - i as f64) * PHASES as f64) as usize).min(PHASES - 1);
+        let row = &table[p * taps..(p + 1) * taps];
+        let mut acc = 0f32;
+        for (k, h) in row.iter().enumerate() {
+            let j = i + k as isize - half;
+            if j >= 0 && (j as usize) < x.len() {
+                acc += x[j as usize] * h;
+            }
+        }
+        out.push(acc);
+    }
+    out
+}
+
+// ---- text --------------------------------------------------------------------------
+
+#[derive(Debug, Clone, PartialEq)]
+pub struct Word {
+    pub text: String,
+    /// Start, ms.
+    pub t: u32,
+}
+
+#[derive(Debug, Clone, PartialEq)]
+pub struct Seg {
+    pub text: String,
+    pub t0: u32,
+    pub t1: u32,
+    pub words: Vec<Word>,
+    pub no_speech: f32,
+}
+
+/// Lowercase, accents and punctuation off ("Ce-ți" -> "ceti").
+pub fn norm(w: &str) -> String {
+    let mut out = String::new();
+    for c in w.chars().flat_map(|c| c.to_lowercase()) {
+        let c = match c {
+            'ă' | 'â' | 'á' | 'à' | 'ä' | 'ã' | 'å' => 'a',
+            'î' | 'í' | 'ì' | 'ï' => 'i',
+            'ș' | 'ş' | 'ś' | 'š' => 's',
+            'ț' | 'ţ' => 't',
+            'é' | 'è' | 'ê' | 'ë' => 'e',
+            'ó' | 'ò' | 'ô' | 'ö' | 'õ' | 'ø' => 'o',
+            'ú' | 'ù' | 'û' | 'ü' => 'u',
+            'ç' | 'ć' | 'č' => 'c',
+            'ñ' | 'ń' => 'n',
+            'ž' | 'ź' | 'ż' => 'z',
+            'ł' => 'l',
+            c => c,
+        };
+        if c.is_alphanumeric() {
+            out.push(c);
+        }
+    }
+    out
+}
+
+/// Bracketed notes Whisper writes for sounds ("[Music]", "(upbeat music)").
+fn strip_notes(s: &str) -> String {
+    const SOUNDS: [&str; 12] = [
+        "music", "instrumental", "applause", "laugh", "sing", "vocaliz", "humming", "upbeat", "muzic", "cheer", "silence", "inaudible",
+    ];
+    let mut out = String::new();
+    let mut rest = s;
+    while let Some(i) = rest.find(['[', '(', '*']) {
+        let close = match rest.as_bytes()[i] {
+            b'[' => ']',
+            b'(' => ')',
+            _ => '*',
+        };
+        out.push_str(&rest[..i]);
+        let after = &rest[i + 1..];
+        match after.find(close) {
+            Some(j) => {
+                let inner = after[..j].to_lowercase();
+                // Square brackets and *stars* are always notes; parentheses
+                // only when they name a sound (backing vocals stay).
+                if close == ')' && !SOUNDS.iter().any(|w| inner.contains(w)) {
+                    out.push_str(&rest[i..i + 1 + j + 1]);
+                }
+                rest = &after[j + 1..];
+            }
+            None => {
+                out.push_str(&rest[i..]);
+                rest = "";
+            }
+        }
+    }
+    out.push_str(rest);
+    out.replace(['♪', '♫', '♬', '♩'], " ").split_whitespace().collect::<Vec<_>>().join(" ")
+}
+
+/// Captions-site credits Whisper learned from subtitles and writes over
+/// music it can't make out.
+fn is_credit(s: &str) -> bool {
+    const BAD: [&str; 10] = [
+        "for watching", "subscribe", "subtitles", "subtitrare", "subtitrari", "amara.org", "vizionare", "untertitel", "sous-titr", "transcribed by",
+    ];
+    let l = s.to_lowercase();
+    BAD.iter().any(|b| l.contains(b)) || l.contains("www.") || l.contains(".com")
+}
+
+/// Drop notes, credits, near-silent segments and repeat loops.
+pub fn clean_segments(segs: Vec<Seg>) -> Vec<Seg> {
+    let mut out: Vec<Seg> = Vec::new();
+    for mut s in segs {
+        let text = strip_notes(&s.text);
+        if norm(&text).is_empty() || is_credit(&text) || s.no_speech > 0.85 {
+            continue;
+        }
+        // Whisper stuck in a loop repeats a line every few hundred ms.
+        if let Some(p) = out.last() {
+            if norm(&p.text) == norm(&text) && s.t0.saturating_sub(p.t0) < 1500 {
+                continue;
+            }
+        }
+        s.words.retain(|w| !norm(&w.text).is_empty());
+        s.text = text;
+        out.push(s);
+    }
+    out
+}
+
+fn tidy(s: &str) -> String {
+    let s = s.trim();
+    let s = if s.ends_with("...") || s.ends_with('…') { s } else { s.trim_end_matches(['.', ',', ';']) };
+    let mut c = s.chars();
+    match c.next() {
+        Some(f) => f.to_uppercase().collect::<String>() + c.as_str(),
+        None => String::new(),
+    }
+}
+
+/// One timed line per phrase; long phrases split at the word nearest a
+/// balanced point (after punctuation when there is some).
+pub fn to_lines(segs: &[Seg]) -> Vec<LyricLine> {
+    let mut lines = Vec::new();
+    for s in segs {
+        let len = s.text.chars().count();
+        if len <= MAX_LINE || s.words.len() < 4 {
+            lines.push(LyricLine { text: tidy(&s.text), start_ms: Some(s.t0) });
+            continue;
+        }
+        let parts = len.div_ceil(MAX_LINE).max(2);
+        let target = len as f32 / parts as f32;
+        let mut cur: Vec<&Word> = Vec::new();
+        let mut cur_len = 0usize;
+        for (i, w) in s.words.iter().enumerate() {
+            let wl = w.text.trim().chars().count() + 1;
+            let left = s.words.len() - i;
+            let punct = cur.last().is_some_and(|p| p.text.trim_end().ends_with([',', '.', '?', '!', ';']));
+            let full = cur_len as f32 >= target || (punct && cur_len as f32 >= target * 0.6);
+            if !cur.is_empty() && full && left >= 2 {
+                push_words(&mut lines, &cur, s.t0);
+                cur.clear();
+                cur_len = 0;
+            }
+            cur.push(w);
+            cur_len += wl;
+        }
+        if !cur.is_empty() {
+            push_words(&mut lines, &cur, s.t0);
+        }
+    }
+    // Keep times increasing.
+    let mut last = 0u32;
+    for l in &mut lines {
+        let t = l.start_ms.unwrap_or(0).max(last);
+        l.start_ms = Some(t);
+        last = t + 1;
+    }
+    lines.retain(|l| !l.text.is_empty());
+    lines
+}
+
+fn push_words(lines: &mut Vec<LyricLine>, ws: &[&Word], seg_t0: u32) {
+    let text: String = ws.iter().map(|w| w.text.as_str()).collect::<String>();
+    let first = if lines.is_empty() { seg_t0.min(ws[0].t) } else { ws[0].t };
+    lines.push(LyricLine { text: tidy(&text), start_ms: Some(first) });
+}
+
+fn similar(a: &str, b: &str) -> f32 {
+    if a == b {
+        return 1.;
+    }
+    let (n, m) = (a.chars().count(), b.chars().count());
+    if n < 3 || m < 3 {
+        return -0.5;
+    }
+    let a: Vec<char> = a.chars().collect();
+    let b: Vec<char> = b.chars().collect();
+    let mut prev: Vec<usize> = (0..=m).collect();
+    for i in 1..=n {
+        let mut cur = vec![i; m + 1];
+        for j in 1..=m {
+            let cost = usize::from(a[i - 1] != b[j - 1]);
+            cur[j] = (prev[j] + 1).min(cur[j - 1] + 1).min(prev[j - 1] + cost);
+        }
+        prev = cur;
+    }
+    let ratio = 1. - prev[m] as f32 / n.max(m) as f32;
+    if ratio >= 0.7 {
+        0.6
+    } else {
+        -0.5
+    }
+}
+
+/// Start time (ms) for every line of known lyrics, from the words Whisper
+/// heard: the lines' words are aligned to the heard words (Needleman-Wunsch,
+/// free gaps at both ends), each line starts at its first matched word, and
+/// lines with no match are spread between their neighbours. None when too
+/// little matched to trust.
+pub fn align(lines: &[String], heard: &[Word]) -> Option<Vec<u32>> {
+    let mut lw: Vec<(usize, usize, String)> = Vec::new(); // (line, word index in line, word)
+    for (li, l) in lines.iter().enumerate() {
+        for (wi, w) in l.split_whitespace().map(norm).filter(|w| !w.is_empty()).enumerate() {
+            lw.push((li, wi, w));
+        }
+    }
+    let hw: Vec<String> = heard.iter().map(|w| norm(&w.text)).collect();
+    let (n, m) = (lw.len(), hw.len());
+    if n == 0 || m == 0 {
+        return None;
+    }
+    const GAP: f32 = -0.3;
+    let idx = |i: usize, j: usize| i * (m + 1) + j;
+    let mut sc = vec![0f32; (n + 1) * (m + 1)];
+    let mut bt = vec![0u8; (n + 1) * (m + 1)]; // 1 diag, 2 up (skip line word), 3 left (skip heard word)
+    for i in 1..=n {
+        // Leading heard words are free; leading line words cost a gap.
+        sc[idx(i, 0)] = sc[idx(i - 1, 0)] + GAP;
+        bt[idx(i, 0)] = 2;
+    }
+    for j in 1..=m {
+        bt[idx(0, j)] = 3;
+    }
+    for i in 1..=n {
+        for j in 1..=m {
+            let d = sc[idx(i - 1, j - 1)] + similar(&lw[i - 1].2, &hw[j - 1]);
+            let u = sc[idx(i - 1, j)] + GAP;
+            let l = sc[idx(i, j - 1)] + if i == n { 0. } else { GAP };
+            let (v, b) = if d >= u && d >= l { (d, 1) } else if u >= l { (u, 2) } else { (l, 3) };
+            sc[idx(i, j)] = v;
+            bt[idx(i, j)] = b;
+        }
+    }
+    let mut first: Vec<Option<u32>> = vec![None; lines.len()];
+    let (mut i, mut j) = (n, m);
+    let mut matched = 0usize;
+    while i > 0 || j > 0 {
+        match bt[idx(i, j)] {
+            1 => {
+                if similar(&lw[i - 1].2, &hw[j - 1]) > 0. {
+                    let (li, wi, _) = &lw[i - 1];
+                    // Walking backwards, the last match kept is the line's
+                    // first; words before it were sung just before.
+                    first[*li] = Some(heard[j - 1].t.saturating_sub(*wi as u32 * 280));
+                    matched += 1;
+                }
+                i -= 1;
+                j -= 1;
+            }
+            2 => i -= 1,
+            _ => j -= 1,
+        }
+    }
+    let real: Vec<usize> = (0..lines.len()).filter(|&i| !norm(&lines[i]).is_empty()).collect();
+    let hit = real.iter().filter(|&&i| first[i].is_some()).count();
+    if hit < 3.min(real.len()).max(1) || (hit as f32) < 0.3 * real.len() as f32 || (matched as f32) < 0.2 * n as f32 {
+        return None;
+    }
+    // A match out of order (earlier than a line before it) is noise.
+    let mut last = 0u32;
+    for &i in &real {
+        if let Some(t) = first[i] {
+            if t < last {
+                first[i] = None;
+            } else {
+                last = t;
+            }
+        }
+    }
+    // Fill the gaps.
+    let mut out = vec![0u32; lines.len()];
+    let known: Vec<(usize, u32)> = real.iter().filter_map(|&i| first[i].map(|t| (i, t))).collect();
+    for (k, &i) in real.iter().enumerate() {
+        if let Some(t) = first[i] {
+            out[i] = t;
+            continue;
+        }
+        let before = known.iter().rev().find(|(x, _)| *x < i);
+        let after = known.iter().find(|(x, _)| *x > i);
+        out[i] = match (before, after) {
+            (Some(&(a, ta)), Some(&(b, tb))) => {
+                let pa = real.iter().position(|&x| x == a).unwrap_or(k);
+                let pb = real.iter().position(|&x| x == b).unwrap_or(k);
+                let f = (k - pa) as f32 / (pb - pa).max(1) as f32;
+                ta + ((tb - ta) as f32 * f) as u32
+            }
+            (Some(&(a, ta)), None) => {
+                let pa = real.iter().position(|&x| x == a).unwrap_or(k);
+                ta + (k - pa) as u32 * 3000
+            }
+            (None, Some(&(b, tb))) => {
+                let pb = real.iter().position(|&x| x == b).unwrap_or(k);
+                tb.saturating_sub((pb - k) as u32 * 3000)
+            }
+            (None, None) => 0,
+        };
+    }
+    let mut last = 0u32;
+    for &i in &real {
+        out[i] = out[i].max(last);
+        last = out[i] + 100;
+    }
+    // Empty lines take the next line's time (they're dropped anyway).
+    for i in (0..lines.len()).rev() {
+        if norm(&lines[i]).is_empty() {
+            out[i] = out.get(i + 1).copied().unwrap_or(last);
+        }
+    }
+    Some(out)
+}
+
+// ---- engine ------------------------------------------------------------------------
+
+#[cfg(tarn_whisper)]
+mod engine {
+    use super::{Seg, Word};
+    use std::path::Path;
+    use std::sync::atomic::{AtomicBool, Ordering};
+    use std::sync::Arc;
+    use whisper_rs::{DtwMode, DtwModelPreset, DtwParameters, FullParams, SamplingStrategy, WhisperContext, WhisperContextParameters};
+
+    fn preset(model: &str) -> DtwModelPreset {
+        match model {
+            "fast" => DtwModelPreset::Base,
+            "best" => DtwModelPreset::LargeV3Turbo,
+            _ => DtwModelPreset::Small,
+        }
+    }
+
+    fn threads() -> usize {
+        // Leave a core for playback.
+        std::thread::available_parallelism().map(|n| n.get()).unwrap_or(4).saturating_sub(1).clamp(1, 8)
+    }
+
+    pub fn transcribe(path: &Path, model: &str, pcm: &[f32], cancel: &Arc<AtomicBool>, progress: impl Fn(f32) + Send + 'static) -> Result<Vec<Seg>, String> {
+        whisper_rs::install_logging_hooks();
+        let mut cp = WhisperContextParameters::default();
+        cp.flash_attn(false);
+        cp.dtw_parameters(DtwParameters { mode: DtwMode::ModelPreset { model_preset: preset(model) }, ..Default::default() });
+        let path_s = path.to_str().ok_or("bad model path")?;
+        let ctx = WhisperContext::new_with_params(path_s, cp).map_err(|e| format!("Couldn't load the Whisper model ({e})"))?;
+        let mut state = ctx.create_state().map_err(|e| e.to_string())?;
+        let n = threads();
+
+        // Detect the language where the singing is, not on the intro.
+        let secs = pcm.len() as f32 / 16000.;
+        let lang = if secs > 60. {
+            state.pcm_to_mel(pcm, n).map_err(|e| e.to_string())?;
+            let mut sum: Vec<f32> = Vec::new();
+            for f in [0.3f32, 0.5, 0.7] {
+                if cancel.load(Ordering::Relaxed) {
+                    return Err("cancelled".into());
+                }
+                if let Ok((_, p)) = state.lang_detect((secs * f * 1000.) as usize, n) {
+                    if sum.is_empty() {
+                        sum = vec![0.; p.len()];
+                    }
+                    for (s, v) in sum.iter_mut().zip(p) {
+                        *s += v;
+                    }
+                }
+            }
+            sum.iter()
+                .enumerate()
+                .max_by(|a, b| a.1.total_cmp(b.1))
+                .and_then(|(i, _)| whisper_rs::get_lang_str(i as i32))
+        } else {
+            None
+        };
+
+        let mut p = FullParams::new(SamplingStrategy::BeamSearch { beam_size: 5, patience: -1. });
+        p.set_n_threads(n as i32);
+        p.set_language(Some(lang.unwrap_or("auto")));
+        p.set_translate(false);
+        // Music makes Whisper repeat itself when it sees its own last words.
+        p.set_no_context(true);
+        p.set_token_timestamps(true);
+        p.set_suppress_nst(true);
+        p.set_print_progress(false);
+        p.set_print_realtime(false);
+        p.set_print_special(false);
+        p.set_print_timestamps(false);
+        p.set_progress_callback_safe(move |pc: i32| progress(pc as f32 / 100.));
+        let c = cancel.clone();
+        p.set_abort_callback_safe(move || c.load(Ordering::Relaxed));
+        state.full(p, pcm).map_err(|e| if cancel.load(Ordering::Relaxed) { "cancelled".to_string() } else { e.to_string() })?;
+
+        let eot = ctx.token_eot();
+        let mut out = Vec::new();
+        for s in state.as_iter() {
+            let text = s.to_str_lossy().map(|t| t.into_owned()).unwrap_or_default();
+            let mut words: Vec<Word> = Vec::new();
+            for k in 0..s.n_tokens() {
+                let Some(tok) = s.get_token(k) else { continue };
+                let d = tok.token_data();
+                if d.id >= eot {
+                    continue;
+                }
+                let piece = tok.to_str_lossy().map(|t| t.into_owned()).unwrap_or_default();
+                let t = if d.t_dtw >= 0 { d.t_dtw } else { d.t0 };
+                let ms = (t.max(0) * 10) as u32;
+                match words.last_mut() {
+                    Some(w) if !piece.starts_with(' ') => w.text.push_str(&piece),
+                    _ => words.push(Word { text: piece, t: ms }),
+                }
+            }
+            out.push(Seg {
+                text: text.trim().to_string(),
+                t0: (s.start_timestamp().max(0) * 10) as u32,
+                t1: (s.end_timestamp().max(0) * 10) as u32,
+                words,
+                no_speech: s.no_speech_probability(),
+            });
+        }
+        Ok(out)
+    }
+}
+
+#[cfg(not(tarn_whisper))]
+mod engine {
+    use super::Seg;
+    use std::path::Path;
+    use std::sync::atomic::AtomicBool;
+    use std::sync::Arc;
+
+    pub fn transcribe(_: &Path, _: &str, _: &[f32], _: &Arc<AtomicBool>, _: impl Fn(f32) + Send + 'static) -> Result<Vec<Seg>, String> {
+        Err("Whisper lyrics aren't available on this device".into())
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn w(text: &str, t: u32) -> Word {
+        Word { text: text.into(), t }
+    }
+
+    fn seg(text: &str, t0: u32) -> Seg {
+        let words = text.split(' ').enumerate().map(|(i, x)| w(&format!(" {x}"), t0 + i as u32 * 300)).collect();
+        Seg { text: text.into(), t0, t1: t0 + 2000, words, no_speech: 0.1 }
+    }
+
+    #[test]
+    fn notes_and_credits_are_dropped() {
+        let segs = vec![
+            seg("[Music]", 0),
+            seg("♪ ♪", 500),
+            seg("Thanks for watching!", 900),
+            seg("the river runs slow tonight", 4000),
+            seg("the river runs slow tonight", 4300),
+            seg("(upbeat music) lanterns over the bay", 9000),
+            seg("we walk (we walk) along", 12000),
+        ];
+        let c = clean_segments(segs);
+        let texts: Vec<&str> = c.iter().map(|s| s.text.as_str()).collect();
+        assert_eq!(texts, ["the river runs slow tonight", "lanterns over the bay", "we walk (we walk) along"]);
+    }
+
+    #[test]
+    fn long_phrases_split_at_words() {
+        let s = seg("paper boats drift past the harbour wall, and nobody waits for the morning bus", 1000);
+        let l = to_lines(&[s]);
+        assert!(l.len() >= 2, "{l:?}");
+        assert!(l.iter().all(|x| x.text.chars().count() <= MAX_LINE + 8), "{l:?}");
+        assert_eq!(l[0].start_ms, Some(1000));
+        assert!(l[1].start_ms.unwrap() > 1000);
+        assert!(l[0].text.starts_with('P'));
+        // Splits after the comma.
+        assert!(l[0].text.ends_with("wall"), "{l:?}");
+    }
+
+    #[test]
+    fn known_lines_get_times() {
+        let lines: Vec<String> = ["Paper boats on the water", "", "Copper skies above the town", "Nobody knows my name", "Count the windows one by one"]
+            .iter()
+            .map(|s| s.to_string())
+            .collect();
+        // Heard with mistakes and an extra word.
+        let heard = vec![
+            w("uh", 1000),
+            w("paper", 2000),
+            w("boat", 2300),
+            w("on", 2600),
+            w("the", 2800),
+            w("water", 3000),
+            w("copper", 8000),
+            w("sky", 8300),
+            w("above", 8600),
+            w("the", 8900),
+            w("town", 9200),
+            w("count", 20000),
+            w("the", 20300),
+            w("windows", 20600),
+            w("one", 20900),
+            w("by", 21200),
+            w("one", 21500),
+        ];
+        let t = align(&lines, &heard).expect("aligned");
+        assert_eq!(t[0], 2000);
+        assert_eq!(t[2], 8000);
+        assert_eq!(t[4], 20000);
+        // The line Whisper missed sits between its neighbours.
+        assert!(t[3] > 8000 && t[3] < 20000, "{t:?}");
+    }
+
+    #[test]
+    fn unrelated_words_dont_align() {
+        let lines: Vec<String> = ["Paper boats on the water", "Copper skies above the town", "Count the windows"].iter().map(|s| s.to_string()).collect();
+        let heard: Vec<Word> = ["green", "tables", "running", "fast", "under", "stars"].iter().enumerate().map(|(i, x)| w(x, i as u32 * 500)).collect();
+        assert!(align(&lines, &heard).is_none());
+    }
+
+    #[test]
+    fn accents_fold() {
+        assert_eq!(norm("Ți-am"), "tiam");
+        assert_eq!(norm("ÎNCĂ,"), "inca");
+    }
+
+    #[test]
+    fn resample_keeps_low_tones_and_drops_high_ones() {
+        let sr = 44100;
+        let tone = |f: f32| -> Vec<f32> { (0..sr * 2).map(|i| (i as f32 / sr as f32 * f * std::f32::consts::TAU).sin()).collect() };
+        let rms = |x: &[f32]| (x[2000..x.len() - 2000].iter().map(|v| v * v).sum::<f32>() / (x.len() - 4000) as f32).sqrt();
+        let low = resample(&tone(440.), sr as u32, 16000);
+        let high = resample(&tone(12000.), sr as u32, 16000);
+        assert!((low.len() as i64 - 32000).abs() <= 1);
+        assert!((rms(&low) - 0.707).abs() < 0.02, "{}", rms(&low));
+        assert!(rms(&high) < 0.02, "{}", rms(&high));
+    }
+}

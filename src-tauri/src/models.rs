@@ -220,6 +220,10 @@ pub struct Lyrics {
     pub source: Option<String>,
     pub lines: Vec<LyricLine>,
     pub synced: bool,
+    /// Made on this computer: "whisper" (transcribed) or "whisper-sync"
+    /// (known lyrics timed with Whisper).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub generated: Option<String>,
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize, Default)]
@@ -415,6 +419,13 @@ pub struct Settings {
     /// When YouTube Music has no synced lyrics, look the track up on LRCLIB.
     #[serde(default = "default_true")]
     pub lyrics_lrclib: bool,
+    /// Make lyrics with Whisper by itself when a song has none (desktop; only
+    /// once the model is downloaded).
+    #[serde(default)]
+    pub lyrics_whisper_auto: bool,
+    /// Whisper model: "fast" | "balanced" | "best".
+    #[serde(default = "default_whisper_model")]
+    pub lyrics_whisper_model: String,
     /// Lyrics: soft glow on the letters being sung.
     #[serde(default = "default_true")]
     pub lyrics_glow: bool,
@@ -519,6 +530,8 @@ impl Default for Settings {
             harmonic_mix: false,
             lyrics_karaoke: true,
             lyrics_lrclib: true,
+            lyrics_whisper_auto: false,
+            lyrics_whisper_model: default_whisper_model(),
             lyrics_glow: true,
             lyrics_blur: true,
             lyrics_dots: true,
@@ -633,6 +646,9 @@ fn default_bpm_return() -> f64 {
 }
 fn default_speed() -> f64 {
     1.0
+}
+fn default_whisper_model() -> String {
+    "balanced".into()
 }
 fn default_lyrics_style() -> String {
     "classic".into()

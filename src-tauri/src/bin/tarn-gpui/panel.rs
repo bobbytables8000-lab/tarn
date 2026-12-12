@@ -210,7 +210,7 @@ impl Tarn {
 
     /// Side-panel tabs: switch to a tab (does not toggle closed).
     pub fn show_panel(&mut self, tab: &'static str, cx: &mut Context<Self>) {
-        if tab == "lyrics" && self.lyrics_ready && !self.lyrics_ok {
+        if tab == "lyrics" && self.lyrics_dis() {
             return;
         }
         if self.expanded {
@@ -718,7 +718,7 @@ impl Tarn {
                 .child(label)
                 .when(on, |d| d.child(div().absolute().left(px(10.)).right(px(10.)).bottom(px(-1.)).h(px(2.)).rounded_t(px(2.)).bg(acc)))
         };
-        let lyr_dis = self.lyrics_ready && !self.lyrics_ok;
+        let lyr_dis = self.lyrics_dis();
         let head = div()
             .flex()
             .flex_none()
@@ -919,9 +919,15 @@ impl Tarn {
     fn panel_lyrics(&mut self, t: &Theme, window: &mut Window, cx: &mut Context<Self>) -> AnyElement {
         let scale = (self.settings.lyrics_size / 100.) as f32;
         let mut col = div().w_full().pt(px(12.)).px(px(16.)).pb(px(32.));
+        let wh = self.whisper_block(crate::wgen::Look::panel(t), cx);
         let Some(l) = self.lyrics.clone().filter(|l| !l.lines.is_empty()) else {
-            return col.child(div().py(px(24.))).into_any_element();
+            return match wh {
+                Some(b) => col.child(div().pt(px(24.)).child(b)),
+                None => col.child(div().py(px(24.))),
+            }
+            .into_any_element();
         };
+        let (wh_top, wh_end) = if l.generated.is_some() { (None, wh) } else { (wh, None) };
         let st = self.ly_now();
         if l.synced && self.player.playing {
             window.request_animation_frame();
@@ -941,6 +947,9 @@ impl Tarn {
 
         if !l.synced {
             col = col.child(ui::txt(13., 18., 500., t.text_3).mb(px(16.)).child(tr("Lyrics for this aren't synced yet")));
+        }
+        if let Some(b) = wh_top {
+            col = col.child(div().mb(px(20.)).child(b));
         }
         let focus = self.pnl.ly_focus.clone();
         for (i, ln) in l.lines.iter().enumerate() {
@@ -987,6 +996,9 @@ impl Tarn {
         }
         if let Some(src) = l.source.clone() {
             col = col.child(ui::txt(12., 16., 400., t.text_3).mt(px(24.)).child(src));
+        }
+        if let Some(b) = wh_end {
+            col = col.child(div().mt(px(16.)).child(b));
         }
         col.into_any_element()
     }

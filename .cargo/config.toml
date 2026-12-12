@@ -1,0 +1,4 @@
+[env]
+# whisper.cpp (Whisper lyrics): build ggml for the target's baseline CPU, not
+# the CI runner's (`-march=native` would crash on older machines).
+GGML_NATIVE = "OFF"

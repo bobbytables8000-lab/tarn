@@ -1,6 +1,12 @@
 fn main() {
     let target = std::env::var("TARGET").unwrap_or_default();
     println!("cargo:rustc-env=TARGET_TRIPLE={target}");
+    // Whisper lyrics: the `whisper` feature, where whisper-rs is built (not
+    // Windows ARM64, where ggml refuses MSVC).
+    println!("cargo::rustc-check-cfg=cfg(tarn_whisper)");
+    if std::env::var_os("CARGO_FEATURE_WHISPER").is_some() && target != "aarch64-pc-windows-msvc" {
+        println!("cargo:rustc-cfg=tarn_whisper");
+    }
     // oboe (audio) is C++ and is built without a C++ runtime; Android's libc
     // does not provide one, so link libc++ statically or the .so fails to
     // load (`cannot locate symbol "__cxa_pure_virtual"`).

@@ -33,6 +33,7 @@ mod account_cache;
 mod jumplist;
 mod analysis;
 mod lrclib;
+pub mod whisper;
 mod bgvideo;
 mod key;
 mod autodj;
@@ -163,6 +164,7 @@ impl App {
         let settings = load_settings(store.data_dir());
         smart::init(store.data_dir());
         netstats::init(store.data_dir());
+        whisper::init(store.data_dir());
         let ytm = std::sync::Arc::new(Ytm::new()?);
         ytm.apply_settings(&settings);
         ytm.set_offline(settings.offline_mode);
@@ -1032,6 +1034,18 @@ fn bg_video_cache_clear() {
 
 #[tauri::command]
 async fn get_lyrics(app: AppS, id: String) -> Result<Lyrics, String> {
+    let best = lyrics_online(&app, &id).await;
+    // Nothing synced online: lyrics Whisper made earlier for this song.
+    if !matches!(&best, Ok(l) if l.synced) {
+        if let Some(w) = whisper::cached(&id) {
+            return Ok(w);
+        }
+    }
+    best
+}
+
+async fn lyrics_online(app: &App, id: &str) -> Result<Lyrics, String> {
+    let id = id.to_string();
     let yt = app.ytm.lyrics(&id).await.map_err(|e| e.to_string());
     if matches!(&yt, Ok(l) if l.synced) || !app.settings.lock().lyrics_lrclib {
         return yt;
@@ -1050,6 +1064,54 @@ async fn get_lyrics(app: AppS, id: String) -> Result<Lyrics, String> {
         }
     }
     yt
+}
+
+/// Whisper lyrics: models, the running job, songs done.
+#[tauri::command]
+fn whisper_status() -> whisper::Status {
+    whisper::status()
+}
+
+/// Make lyrics for a song with Whisper (in the background; progress comes as
+/// `whisper` events). Times the song's plain lyrics when it has some.
+#[tauri::command]
+async fn whisper_generate(app: AppS, handle: Host, id: String) -> Result<(), String> {
+    if id.is_empty() {
+        return Err("No song".into());
+    }
+    whisper::forget(&id);
+    let plain = lyrics_online(&app, &id).await.ok().filter(|l| !l.synced && !l.lines.is_empty());
+    let duration = {
+        let (queue, _) = app.player.queue_and_index();
+        queue.iter().find(|t| t.id == id).and_then(|t| t.duration).map(f64::from)
+    };
+    let model = app.settings.lock().lyrics_whisper_model.clone();
+    let h = handle.clone();
+    let emit: whisper::Emit = Arc::new(move |s| {
+        let _ = h.emit("whisper", s.clone());
+    });
+    whisper::start(app.ytm.clone(), id, model, plain, duration, emit)
+}
+
+#[tauri::command]
+fn whisper_cancel() {
+    whisper::cancel();
+}
+
+/// Back to no lyrics for this song.
+#[tauri::command]
+fn whisper_forget(id: String) {
+    whisper::forget(&id);
+}
+
+#[tauri::command]
+fn whisper_delete_model(model: String) {
+    whisper::delete_model(&model);
+}
+
+#[tauri::command]
+fn whisper_clear() {
+    whisper::clear_cache();
 }
 
 #[tauri::command]
@@ -3783,6 +3845,12 @@ pub fn run() {
             get_playlist,
             get_playlist_head,
             get_lyrics,
+            whisper_status,
+            whisper_generate,
+            whisper_cancel,
+            whisper_forget,
+            whisper_delete_model,
+            whisper_clear,
             get_related,
             start_radio,
             play_song_radio,

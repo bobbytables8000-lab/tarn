@@ -873,9 +873,17 @@ impl Tarn {
                     .into_any_element(),
             );
         }
-        let miss = (lyrics_mode && self.lyrics_ready && !ly_on).then(|| {
-            ui::txt(14., 18., 500., rgba8(245, 243, 240, 0.42)).mt(px(14.)).child(tr("No synced lyrics for this track")).into_any_element()
-        });
+        let miss = if lyrics_mode && self.lyrics_ready && !ly_on {
+            let wh = self.whisper_block(crate::wgen::Look::np(t), cx);
+            let job = self.ly_job().is_some_and(|j| j.running());
+            let mut m = div().mt(px(14.)).flex().flex_col().items_center().gap(px(12.));
+            if !job {
+                m = m.child(ui::txt(14., 18., 500., rgba8(245, 243, 240, 0.42)).child(tr("No synced lyrics for this track")));
+            }
+            Some(m.children(wh).into_any_element())
+        } else {
+            None
+        };
         let in_layer = meta_el(&track.title, arts, miss);
         let mut stack = div().relative().w_full().max_w(px(maxw)).min_w_0();
         if let (Some(mp), Some(f)) = (morph, from.as_ref()) {
@@ -1641,7 +1649,7 @@ impl Tarn {
                     .child(crate::app::friendly_error(e, "Can't play this track")),
             );
         }
-        let ly_dis = self.lyrics_ready && !self.lyrics_ok;
+        let ly_dis = self.lyrics_dis();
         row = row
             .child(
                 IconBtn::new("np-mic", "MicVocalIcon", 22.)

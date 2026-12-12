@@ -493,6 +493,8 @@ pub struct Tarn {
     pub lyrics_for: String,
     pub lyrics_ok: bool,
     pub lyrics_ready: bool,
+    /// Whisper lyrics: models, the running job (None until the core answers).
+    pub whisper: Option<tarn_lib::whisper::Status>,
     pub related: Option<Related>,
     pub related_for: String,
     pub ctx: Option<CtxTarget>,
@@ -599,6 +601,7 @@ impl Tarn {
             lyrics_for: String::new(),
             lyrics_ok: false,
             lyrics_ready: false,
+            whisper: None,
             related: None,
             related_for: String::new(),
             ctx: None,
@@ -847,6 +850,7 @@ impl Tarn {
                 this.exp = Some(s);
             }
         });
+        self.whisper_refresh(cx);
     }
 
     fn boot2(&mut self, cx: &mut Context<Self>) {
@@ -1054,6 +1058,11 @@ impl Tarn {
                     }
                     self.exp = Some(s);
                     cx.notify();
+                }
+            }
+            "whisper" => {
+                if let Ok(s) = serde_json::from_value::<tarn_lib::whisper::Status>(payload) {
+                    self.on_whisper_event(s, cx);
                 }
             }
             "auth" => self.on_auth_event(payload, cx),
@@ -1908,7 +1917,7 @@ impl Tarn {
     /// openPanel: player chrome toggles. Side panel: exclusive tabs; fullscreen:
     /// queue and lyrics can both stay open.
     pub fn open_panel(&mut self, tab: &'static str, cx: &mut Context<Self>) {
-        if tab == "lyrics" && self.lyrics_ready && !self.lyrics_ok && !self.lyrics_on {
+        if tab == "lyrics" && self.lyrics_dis() && !self.lyrics_on {
             return;
         }
         if self.expanded {
@@ -1974,14 +1983,14 @@ impl Tarn {
             self.lyrics_ready = false;
             let want = id.clone();
             let fail = |this: &mut Self| {
-                this.lyrics = Some(Lyrics { source: None, lines: vec![], synced: false });
+                this.lyrics = Some(Lyrics::default());
                 this.lyrics_ok = false;
                 this.lyrics_ready = true;
             };
             if self.off.offline {
                 fail(self);
             } else {
-                self.call::<Lyrics>("get_lyrics", json!({ "id": id }), cx, move |this, r, _| {
+                self.call::<Lyrics>("get_lyrics", json!({ "id": id }), cx, move |this, r, cx| {
                     if this.lyrics_for != want {
                         return;
                     }
@@ -1990,6 +1999,7 @@ impl Tarn {
                             this.lyrics_ok = !l.lines.is_empty();
                             this.lyrics = Some(l);
                             this.lyrics_ready = true;
+                            this.whisper_auto(cx);
                         }
                         Err(_) => fail(this),
                     }

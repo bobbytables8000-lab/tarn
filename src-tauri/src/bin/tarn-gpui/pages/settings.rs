@@ -2108,6 +2108,10 @@ impl Tarn {
             self.tog_row("ly_blur", None, tr("Blur distant lines"), Some(tr("Fullscreen only: lines fade out of focus the further they are")), s.lyrics_blur, false, |this, v, cx| this.set_s(cx, |s| s.lyrics_blur = v), t, cx),
             self.tog_row("ly_dots", None, tr("Instrumental dots"), Some(tr("Three dots fill up during long gaps between lines")), s.lyrics_dots, false, |this, v, cx| this.set_s(cx, |s| s.lyrics_dots = v), t, cx),
         ];
+        if self.whisper_on() {
+            let wh = self.whisper_rows(tiny, t, cx);
+            v.splice(2..2, wh);
+        }
         v.push(self.dd_row(
             tiny,
             "viz",
@@ -2192,6 +2196,74 @@ impl Tarn {
             let meta = crate::pages::downloads::fmt_bytes(self.set.video_cache);
             let b = self.btn("vcache-clear", tr("Clear"), true, t).on_click(cx.listener(|this, _, _, cx| {
                 this.call::<serde_json::Value>("bg_video_cache_clear", json!({}), cx, |this, _, _| this.set.video_cache = 0);
+            }));
+            v.push(It { text: format!("{label} {meta} {}", tr("Clear")), el: self.row(tiny, lb(t, None, label, Some(meta)), b), row: true });
+        }
+        v
+    }
+
+    /// Whisper lyrics: which model, auto mode, what's on disk.
+    fn whisper_rows(&mut self, tiny: bool, t: &Theme, cx: &mut Context<Self>) -> Vec<It> {
+        let s = self.settings.clone();
+        let st = self.whisper.clone().unwrap_or_default();
+        let mut v = vec![];
+        let opts = crate::wgen::MODELS
+            .iter()
+            .map(|(id, name)| {
+                let mb = st.models.iter().find(|m| m.id == *id).map(|m| m.mb).unwrap_or(0);
+                (id.to_string(), trf("{name} ({mb} MB)", &[("name", &tr(name)), ("mb", &mb.to_string())]))
+            })
+            .collect();
+        let cur = if s.lyrics_whisper_model.is_empty() { "balanced" } else { s.lyrics_whisper_model.as_str() };
+        v.push(self.dd_row(
+            tiny,
+            "ly_whisper_model",
+            None,
+            tr("Whisper lyrics"),
+            Some(tr("Makes synced lyrics on this computer for songs that have none. Bigger models are slower and more accurate")),
+            cur,
+            opts,
+            Rc::new(|this, v, cx| this.set_s(cx, |s| s.lyrics_whisper_model = v)),
+            t,
+            cx,
+        ));
+        v.push(self.tog_row(
+            "ly_whisper_auto",
+            None,
+            tr("Generate lyrics automatically"),
+            Some(tr("When a song has no synced lyrics and the model is already downloaded")),
+            s.lyrics_whisper_auto,
+            false,
+            |this, v, cx| this.set_s(cx, |s| s.lyrics_whisper_auto = v),
+            t,
+            cx,
+        ));
+        let busy = st.job.as_ref().is_some_and(|j| j.running());
+        for m in st.models.iter().filter(|m| m.downloaded) {
+            let label = trf("Whisper model: {name}", &[("name", &tr(crate::wgen::model_name(&m.id)))]);
+            let meta = format!("{} MB", m.mb);
+            let id = m.id.clone();
+            let mut b = self.btn(SharedString::from(format!("wh-del-{}", m.id)), tr("Delete"), true, t);
+            if busy {
+                b = b.opacity(0.5).cursor_default();
+            } else {
+                b = b.on_click(cx.listener(move |this, _, _, cx| {
+                    this.call::<()>("whisper_delete_model", json!({ "model": id }), cx, |this, _, cx| this.whisper_refresh(cx));
+                }));
+            }
+            v.push(It { text: format!("{label} {meta} {}", tr("Delete")), el: self.row(tiny, lb(t, None, label, Some(meta)), b), row: true });
+        }
+        if st.cached > 0 {
+            let label = tr("Songs with Whisper lyrics");
+            let meta = st.cached.to_string();
+            let b = self.btn("wh-clear", tr("Clear"), true, t).on_click(cx.listener(|this, _, _, cx| {
+                this.call::<()>("whisper_clear", json!({}), cx, |this, _, cx| {
+                    this.whisper_refresh(cx);
+                    if this.lyrics.as_ref().is_some_and(|l| l.generated.is_some()) {
+                        this.lyrics_for.clear();
+                        this.panel_track_changed(cx);
+                    }
+                });
             }));
             v.push(It { text: format!("{label} {meta} {}", tr("Clear")), el: self.row(tiny, lb(t, None, label, Some(meta)), b), row: true });
         }

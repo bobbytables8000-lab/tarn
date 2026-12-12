@@ -1492,6 +1492,7 @@ fn parse_timed_lyrics(v: &Value) -> Option<Lyrics> {
         source: None,
         lines,
         synced,
+        generated: None,
     })
 }
 
@@ -1550,6 +1551,7 @@ pub fn lyrics_from_body(body: &str, footer: &str) -> Lyrics {
         },
         lines,
         synced,
+        generated: None,
     }
 }
 

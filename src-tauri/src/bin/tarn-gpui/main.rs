@@ -41,6 +41,7 @@ mod theme;
 mod ui;
 mod updater;
 mod widgets;
+mod wgen;
 
 use std::borrow::Cow;
 
