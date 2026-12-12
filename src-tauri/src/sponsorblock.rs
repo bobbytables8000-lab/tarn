@@ -137,7 +137,9 @@ async fn lookup(http: &reqwest::Client, id: &str) -> anyhow::Result<Vec<Segment>
         return Ok(Vec::new());
     }
     let r = r.error_for_status()?;
-    let videos: Vec<ApiVideo> = r.json().await?;
+    let body = r.bytes().await?;
+    crate::netstats::add(crate::netstats::Kind::Other, body.len());
+    let videos: Vec<ApiVideo> = serde_json::from_slice(&body)?;
     Ok(parse(videos, id))
 }
 

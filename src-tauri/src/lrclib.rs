@@ -187,7 +187,9 @@ async fn query(track: &Track) -> Option<Lyrics> {
         }
         if let Ok(r) = http.get(format!("{API}/get")).query(&q).send().await {
             if r.status().is_success() {
-                if let Ok(rec) = r.json::<Record>().await {
+                let body = r.bytes().await.unwrap_or_default();
+                crate::netstats::add(crate::netstats::Kind::Other, body.len());
+                if let Ok(rec) = serde_json::from_slice::<Record>(&body) {
                     if rec.instrumental {
                         return None;
                     }

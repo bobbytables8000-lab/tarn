@@ -100,6 +100,7 @@ pub async fn fetch(http: reqwest::Client) -> Result<Option<Update>, String> {
         return Err(format!("HTTP {}", r.status()));
     }
     let b = r.bytes().await.map_err(|e| e.to_string())?;
+    tarn_lib::netstats::add(tarn_lib::netstats::Kind::Other, b.len());
     let m: Manifest = serde_json::from_slice(&b).map_err(|e| e.to_string())?;
     let newer = match (semver::Version::parse(m.version.trim_start_matches('v')), semver::Version::parse(cur.trim_start_matches('v'))) {
         (Ok(a), Ok(b)) => a > b,
@@ -351,6 +352,7 @@ pub async fn download_install(http: reqwest::Client, u: Update, prog: Arc<Atomic
     let mut buf: Vec<u8> = Vec::with_capacity(total as usize);
     while let Some(c) = r.chunk().await.map_err(|e| e.to_string())? {
         buf.extend_from_slice(&c);
+        tarn_lib::netstats::add(tarn_lib::netstats::Kind::Other, c.len());
         if total > 0 {
             prog.store(((buf.len() as f64 / total as f64).min(1.) * 1000.) as u32, Ordering::Relaxed);
         }

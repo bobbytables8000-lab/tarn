@@ -446,6 +446,7 @@ impl Offline {
         let Ok(bytes) = resp.bytes().await else {
             return;
         };
+        crate::netstats::add(crate::netstats::Kind::Images, bytes.len());
         if bytes.len() < 64 {
             return;
         }

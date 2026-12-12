@@ -23,13 +23,14 @@ use crate::theme::{hex, mix, rgba8, Theme};
 use crate::ui::{self, fw, icon, BtnStyle};
 use crate::{bridge::Bridge, scrobble, store, widgets};
 
-pub const SET_SECS: [(&str, &str); 9] = [
+pub const SET_SECS: [(&str, &str); 10] = [
     ("general", "General"),
     ("playback", "Playback"),
     ("transitions", "Transitions"),
     ("sound", "Sound"),
     ("lyrics", "Lyrics & visuals"),
     ("storage", "Storage"),
+    ("data", "Data & stats"),
     ("connect", "Connections"),
     ("system", "System"),
     ("about", "About"),
@@ -329,6 +330,19 @@ pub struct SetUi {
     pub picker: Option<u8>,
     pub mono: SharedString,
     pub scr_focus: [bool; 5],
+    pub net: tarn_lib::netstats::Usage,
+    pub listens: ListenSum,
+    pub net_armed: bool,
+}
+
+/// The listening part of "Data & stats", from the local listen log.
+#[derive(Clone, Debug, Default)]
+pub struct ListenSum {
+    pub loaded: bool,
+    pub n: usize,
+    pub secs: f64,
+    /// Most played artist and its plays.
+    pub top: Option<(String, usize)>,
 }
 
 fn field(ph: impl Into<SharedString>, size: f32, cx: &mut Context<Tarn>) -> Entity<TextInput> {
@@ -445,6 +459,9 @@ impl SetUi {
             picker: None,
             mono: SharedString::from(crate::ui::FONT),
             scr_focus: [false; 5],
+            net: Default::default(),
+            listens: ListenSum::default(),
+            net_armed: false,
         }
     }
 }
@@ -586,9 +603,60 @@ impl Tarn {
         let pw = self.pop.prefs.password.clone();
         self.set.jam_server.update(cx, |i, cx| i.set_value(&srv, cx));
         self.set.jam_pw.update(cx, |i, cx| i.set_value(&pw, cx));
-        // Output devices every 5 s while the page is open.
+        self.refresh_listen_sum(cx);
+        // Output devices every 5 s, data used every 3 s while the page is open.
         let ep = self.set.epoch;
         self.poll_outputs(ep, cx);
+        self.poll_net(ep, cx);
+    }
+
+    fn poll_net(&mut self, ep: u64, cx: &mut Context<Self>) {
+        if !self.set.active || self.set.epoch != ep {
+            return;
+        }
+        self.call::<tarn_lib::netstats::Usage>("net_usage", json!({}), cx, |this, r, _| {
+            if let Ok(u) = r {
+                this.set.net = u;
+            }
+        });
+        self.after(3000, cx, move |this, cx| this.poll_net(ep, cx));
+    }
+
+    fn refresh_listen_sum(&mut self, cx: &mut Context<Self>) {
+        self.call::<Vec<crate::pages::stats::Listen>>("get_listens", json!({ "since": 0 }), cx, |this, r, _| {
+            let Ok(ls) = r else { return };
+            let mut by: HashMap<String, (String, usize)> = HashMap::new();
+            let mut secs = 0.;
+            for l in &ls {
+                secs += l.secs.max(0.);
+                if let Some(a) = l.track.artists.first().filter(|a| !a.trim().is_empty()) {
+                    by.entry(a.to_lowercase()).or_insert_with(|| (a.clone(), 0)).1 += 1;
+                }
+            }
+            let top = by.into_values().max_by(|a, b| a.1.cmp(&b.1).then_with(|| b.0.cmp(&a.0)));
+            this.set.listens = ListenSum { loaded: true, n: ls.len(), secs, top };
+        });
+    }
+
+    fn reset_net(&mut self, cx: &mut Context<Self>) {
+        if !self.set.net_armed {
+            self.set.net_armed = true;
+            self.after(3000, cx, |this, _| this.set.net_armed = false);
+            cx.notify();
+            return;
+        }
+        self.set.net_armed = false;
+        self.call::<serde_json::Value>("reset_net_usage", json!({}), cx, |this, r, cx| {
+            if r.is_ok() {
+                this.set.net = tarn_lib::netstats::Usage::default();
+                let ep = this.set.epoch;
+                this.call::<tarn_lib::netstats::Usage>("net_usage", json!({}), cx, move |this, r, _| {
+                    if let (Ok(u), true) = (r, this.set.epoch == ep) {
+                        this.set.net = u;
+                    }
+                });
+            }
+        });
     }
 
     fn poll_outputs(&mut self, ep: u64, cx: &mut Context<Self>) {
@@ -1370,6 +1438,7 @@ impl Tarn {
             ("sound", tr("Sound"), tr("Loudness and equalizer"), self.sec_sound(tiny, cw, &t, cx)),
             ("lyrics", tr("Lyrics & visuals"), tr("Synced lyrics and the fullscreen player"), self.sec_lyrics(tiny, cw, &t, cx)),
             ("storage", tr("Offline & storage"), tr("Downloads and cache on this device"), self.sec_storage(tiny, &t, cx)),
+            ("data", tr("Data & stats"), tr("What Tarn has downloaded and how much you've listened"), self.sec_data(tiny, &t, cx)),
             ("connect", tr("Connections & privacy"), tr("Discord, scrobbling and your history"), self.sec_connect(&t, cx)),
             ("system", tr("Shortcuts & system"), tr("Keyboard and tray"), self.sec_system(&t, cx)),
             ("about", tr("About"), tr("Updates, diagnostics and account"), self.sec_about(&t, cx)),
@@ -2240,6 +2309,98 @@ impl Tarn {
         v
     }
 
+    fn sec_data(&mut self, tiny: bool, t: &Theme, cx: &mut Context<Self>) -> Vec<It> {
+        let u = self.set.net.clone();
+        let mut v = vec![];
+        let big = |s: String, t: &Theme| ui::txt(20., 24., 650., t.text).whitespace_nowrap().child(s);
+        {
+            let label = tr("Data downloaded");
+            let since = fmt_day(u.since);
+            let meta = trf("{size} this session · counting since {date}", &[("size", &fmt_data(u.session.down())), ("date", &since)]);
+            let total = fmt_data(u.total.down());
+            v.push(It { text: format!("{label} {meta}"), el: self.row(tiny, lb(t, Some("Download04Icon"), label, Some(meta)), big(total, t)), row: true });
+        }
+        {
+            // A stacked bar and one tile per kind, in shades of the accent.
+            let kinds: [(String, u64, u64, f32); 4] = [
+                (tr("Music"), u.total.audio, u.session.audio, 1.),
+                (tr("Music videos"), u.total.video, u.session.video, 0.7),
+                (tr("Covers & images"), u.total.images, u.session.images, 0.5),
+                (tr("Pages & other"), u.total.other, u.session.other, 0.34),
+            ];
+            let sum = u.total.down().max(1) as f32;
+            let mut bar = div().flex().w_full().h(px(8.)).rounded(px(4.)).overflow_hidden().bg(t.line).gap(px(2.));
+            for (_, tot, _, shade) in &kinds {
+                if *tot > 0 {
+                    bar = bar.child(div().h_full().w(gpui::relative(*tot as f32 / sum)).min_w(px(3.)).bg(mix(t.accent, t.bg_elev, *shade)));
+                }
+            }
+            let mut grid = div().grid().grid_cols(if tiny { 2 } else { 4 }).gap_x(px(16.)).gap_y(px(14.)).w_full();
+            let mut text = String::new();
+            for (name, tot, ses, shade) in &kinds {
+                text.push_str(name);
+                text.push(' ');
+                grid = grid.child(
+                    div()
+                        .flex()
+                        .flex_col()
+                        .gap(px(2.))
+                        .min_w_0()
+                        .child(
+                            div()
+                                .flex()
+                                .items_center()
+                                .gap(px(8.))
+                                .child(div().flex_none().size(px(8.)).rounded(px(2.)).bg(mix(t.accent, t.bg_elev, *shade)))
+                                .child(ui::txt(12., 16., 500., t.text_2).truncate().child(name.clone())),
+                        )
+                        .child(ui::txt(15., 20., 600., t.text).pl(px(16.)).whitespace_nowrap().child(fmt_data(*tot)))
+                        .child(ui::txt(12., 16., 450., t.text_3).pl(px(16.)).whitespace_nowrap().child(trf("{size} this session", &[("size", &fmt_data(*ses))]))),
+                );
+            }
+            let note = tr("Counted as Tarn receives it, without connection overhead. Page data arrives compressed, so it uses a little less on the network.");
+            text.push_str(&note);
+            let el = div().flex().flex_col().gap(px(14.)).py(px(16.)).child(bar).child(grid).child(meta_el(t, note, false).mt(px(0.)));
+            v.push(It { text, el, row: true });
+        }
+        {
+            let label = tr("Data sent");
+            let meta = tr("Searches, scrobbles and listen-together updates");
+            let val = ui::txt(15., 20., 600., t.text).whitespace_nowrap().child(fmt_data(u.total.up));
+            v.push(It { text: format!("{label} {meta}"), el: self.row(tiny, lb(t, Some("Upload04Icon"), label, Some(meta)), val), row: true });
+        }
+        {
+            let label = tr("Listening activity");
+            let l = self.set.listens.clone();
+            let meta = if !self.settings.listening_stats {
+                tr("Listening history is off, so new plays aren't counted")
+            } else if !l.loaded {
+                String::new()
+            } else {
+                let mut m = trf("{n} songs played · {time} listened", &[("n", &l.n.to_string()), ("time", &crate::pages::stats::fmt_listen(l.secs))]);
+                if let Some((a, n)) = &l.top {
+                    m.push_str(" · ");
+                    m.push_str(&trf("most played: {artist} ({n})", &[("artist", a), ("n", &n.to_string())]));
+                }
+                m
+            };
+            let b = self.btn("data-stats", tr("Open your stats"), true, t).on_click(cx.listener(|this, _, _, cx| this.go(View::Stats, cx)));
+            let meta = (!meta.is_empty()).then_some(meta);
+            let text = format!("{label} {} {}", meta.clone().unwrap_or_default(), tr("Open your stats"));
+            v.push(It { text, el: self.row(tiny, lb(t, Some("ChartColumnIcon"), label, meta), b), row: true });
+        }
+        {
+            let label = tr("Reset data counter");
+            let meta = tr("Start counting data from zero. Your listening history stays.");
+            let armed = self.set.net_armed;
+            let bl = if armed { tr("Really reset?") } else { tr("Reset") };
+            let style = if armed { BtnStyle::GhostOn } else { BtnStyle::Ghost };
+            let b = ui::text_btn("data-reset", bl.clone(), style, true, t).on_click(cx.listener(|this, _, _, cx| this.reset_net(cx)));
+            v.push(It { text: format!("{label} {meta} {bl}"), el: self.row(tiny, lb(t, Some("Delete02Icon"), label, Some(meta)), b), row: true });
+        }
+        v
+    }
+
     fn sec_connect(&mut self, t: &Theme, cx: &mut Context<Self>) -> Vec<It> {
         let s = self.settings.clone();
         let mut v = vec![self.tog_row(
@@ -2752,6 +2913,24 @@ impl Tarn {
             v.push(It { text: format!("{name} {}", tr("Sign out")), el: self.row(false, lb(t, Some("Logout03Icon"), name, None::<String>), b), row: true });
         }
         v
+    }
+}
+
+/// A byte count for "Data & stats" (0 reads as "0 MB").
+fn fmt_data(n: u64) -> String {
+    if n == 0 {
+        return "0 MB".into();
+    }
+    crate::pages::downloads::fmt_bytes(n)
+}
+
+/// A unix day as the user's language writes it.
+fn fmt_day(secs: u64) -> String {
+    use chrono::TimeZone;
+    let Some(d) = chrono::Local.timestamp_opt(secs as i64, 0).single() else { return String::new() };
+    match crate::i18n::locale() {
+        crate::i18n::Locale::Ro => d.format("%-d.%m.%Y").to_string(),
+        crate::i18n::Locale::En => d.format("%b %-d, %Y").to_string(),
     }
 }
 

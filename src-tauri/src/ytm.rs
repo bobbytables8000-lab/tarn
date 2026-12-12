@@ -64,6 +64,9 @@ impl Ytm {
         let cookies_file = data.join("yt-cookies.txt");
         let rp = RustyPipe::builder()
             .storage_dir(&dir)
+            // Every request goes past the reporter, so its size can be counted.
+            .report()
+            .reporter(Box::new(CountingReporter(rustypipe::report::FileReporter::new(dir.join("rustypipe_reports")))))
             .build()
             .map_err(|e| anyhow!("rustypipe init: {e}"))?;
         let http = reqwest::Client::builder()
@@ -3443,6 +3446,7 @@ async fn download_chunk(
     let mut resp = resp;
     while let Some(chunk) = resp.chunk().await.context("audio body")? {
         n += chunk.len();
+        crate::netstats::add(crate::netstats::Kind::Audio, chunk.len());
         body.append(&chunk);
         if let Some((cache, id)) = cache {
             let _ = cache.append_part(id, &chunk);
@@ -3786,6 +3790,8 @@ async fn ytdlp_download(id: &str, cookies_file: &std::path::Path, quality: &str)
     let res = match (out.status.success(), file) {
         (true, Some(path)) => {
             let bytes = std::fs::read(&path)?;
+            // yt-dlp downloaded this file itself.
+            crate::netstats::add(crate::netstats::Kind::Audio, bytes.len());
             if looks_like_audio(&bytes) {
                 Ok(bytes)
             } else {
@@ -4046,5 +4052,22 @@ mod cover_key_tests {
         assert_ne!(thumb_dedupe_key(a), thumb_dedupe_key(b));
         // Not a size suffix: left alone.
         assert_eq!(strip_size_suffix("https://x.com/a/cover_final.png"), "https://x.com/a/cover_final.png");
+    }
+}
+
+/// Counts the size of every RustyPipe request for Settings > Data used;
+/// only warnings and errors are written as report files, as before.
+struct CountingReporter(rustypipe::report::FileReporter);
+
+impl rustypipe::report::Reporter for CountingReporter {
+    fn report(&self, report: &rustypipe::report::Report) {
+        let h = &report.http_request;
+        crate::netstats::add(crate::netstats::Kind::Other, h.resp_body.len());
+        if let Some(b) = &h.req_body {
+            crate::netstats::sent(b.len());
+        }
+        if report.level > rustypipe::report::Level::DBG {
+            self.0.report(report);
+        }
     }
 }

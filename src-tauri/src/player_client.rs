@@ -247,8 +247,10 @@ impl PlayerHub {
             .json(&body)
             .send()
             .await?;
+        crate::netstats::sent_json(&body);
         let status = resp.status();
         let text = resp.text().await?;
+        crate::netstats::add(crate::netstats::Kind::Other, text.len());
         if !status.is_success() {
             return Err(anyhow!(
                 "player {}: HTTP {status}",
@@ -301,6 +303,7 @@ impl PlayerHub {
         }
         if found.is_none() {
             let html = resp.text().await.unwrap_or_default();
+            crate::netstats::add(crate::netstats::Kind::Other, html.len());
             found = extract_visitor(&html);
         }
         let v = found.ok_or_else(|| anyhow!("could not get visitor data"))?;

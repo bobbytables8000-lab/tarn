@@ -240,6 +240,7 @@ async fn cover_bytes(
     if let Ok(r) = http.get(&big).send().await {
         if r.status().is_success() {
             if let Ok(b) = r.bytes().await {
+                crate::netstats::add(crate::netstats::Kind::Images, b.len());
                 if b.len() > 64 {
                     return Some(b.to_vec());
                 }

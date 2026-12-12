@@ -160,6 +160,7 @@ async fn download(src: &VideoSrc, ua: &str, to: &Path) -> Result<()> {
     let mut got = 0u64;
     let res: Result<()> = async {
         while let Some(chunk) = resp.chunk().await.context("video body")? {
+            crate::netstats::add(crate::netstats::Kind::Video, chunk.len());
             got += chunk.len() as u64;
             if got > MAX_BYTES {
                 return Err(anyhow!("video too large"));

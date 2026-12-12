@@ -311,6 +311,7 @@ async fn download_official(dest: &Path) -> Result<()> {
         return Err(anyhow!("download {url}: HTTP {}", resp.status()));
     }
     let bytes = resp.bytes().await?;
+    crate::netstats::add(crate::netstats::Kind::Other, bytes.len());
     if bytes.len() < 1_000_000 {
         return Err(anyhow!(
             "yt-dlp download too small ({} bytes)",

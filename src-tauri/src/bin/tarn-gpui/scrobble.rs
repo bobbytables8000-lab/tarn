@@ -105,12 +105,15 @@ async fn lfm_call(http: reqwest::Client, cfg: LastfmCfg, params: Vec<(String, St
     let res = http
         .post(LFM)
         .header("Content-Type", "application/x-www-form-urlencoded;charset=UTF-8")
-        .body(body)
+        .body({
+            tarn_lib::netstats::sent(body.len());
+            body
+        })
         .send()
         .await
         .map_err(|e| e.to_string())?;
     let status = res.status();
-    let j: Value = res.bytes().await.ok().and_then(|b| serde_json::from_slice(&b).ok()).unwrap_or(json!({}));
+    let j: Value = res.bytes().await.ok().and_then(|b| serde_json::from_slice(count(b).as_ref()).ok()).unwrap_or(json!({}));
     if let Some(e) = j.get("error").filter(|e| !e.is_null()) {
         return Err(j.get("message").and_then(|m| m.as_str()).map(String::from).unwrap_or_else(|| format!("Last.fm error {e}")));
     }
@@ -144,7 +147,7 @@ pub async fn listenbrainz_check(http: reqwest::Client, token: String) -> Result<
         .send()
         .await
         .map_err(|e| e.to_string())?;
-    let j: Value = res.bytes().await.ok().and_then(|b| serde_json::from_slice(&b).ok()).unwrap_or(json!({}));
+    let j: Value = res.bytes().await.ok().and_then(|b| serde_json::from_slice(count(b).as_ref()).ok()).unwrap_or(json!({}));
     if !j.get("valid").and_then(|v| v.as_bool()).unwrap_or(false) {
         return Err(j.get("message").and_then(|m| m.as_str()).unwrap_or("Invalid token").to_string());
     }
@@ -176,7 +179,11 @@ async fn lb_submit(http: reqwest::Client, token: String, kind: &'static str, t: 
         .post(LB)
         .header("Authorization", format!("Token {token}"))
         .header("Content-Type", "application/json")
-        .body(serde_json::to_vec(&body).unwrap_or_default())
+        .body({
+            let b = serde_json::to_vec(&body).unwrap_or_default();
+            tarn_lib::netstats::sent(b.len());
+            b
+        })
         .send()
         .await
         .map_err(|e| e.to_string())?;
@@ -303,6 +310,12 @@ impl Scrobbler {
             }));
         }
     }
+}
+
+/// Count a response body for Settings > Data used.
+fn count<B: AsRef<[u8]>>(b: B) -> B {
+    tarn_lib::netstats::add(tarn_lib::netstats::Kind::Other, b.as_ref().len());
+    b
 }
 
 #[cfg(test)]

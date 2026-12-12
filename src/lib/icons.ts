@@ -61,6 +61,7 @@ export { Delete02Icon } from '@hugeicons/core-free-icons';
 export { UserIcon } from '@hugeicons/core-free-icons';
 export { PencilEdit01Icon } from '@hugeicons/core-free-icons';
 export { Download04Icon } from '@hugeicons/core-free-icons';
+export { Upload04Icon } from '@hugeicons/core-free-icons';
 export { DragDropVerticalIcon } from '@hugeicons/core-free-icons';
 export { WifiOff01Icon } from '@hugeicons/core-free-icons';
 export { SmartPhone01Icon } from '@hugeicons/core-free-icons';

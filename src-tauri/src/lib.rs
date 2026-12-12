@@ -16,6 +16,7 @@ mod login;
 mod mix;
 mod transition;
 mod stats;
+pub mod netstats;
 mod smart;
 pub mod host;
 pub mod netaudio;
@@ -161,6 +162,7 @@ impl App {
         let store = SessionStore::new()?;
         let settings = load_settings(store.data_dir());
         smart::init(store.data_dir());
+        netstats::init(store.data_dir());
         let ytm = std::sync::Arc::new(Ytm::new()?);
         ytm.apply_settings(&settings);
         ytm.set_offline(settings.offline_mode);
@@ -1281,6 +1283,7 @@ pub(crate) async fn start_playback_at(
         tauri::async_runtime::spawn(async move {
             if let Ok(resp) = http.get(&url).send().await {
                 if let Ok(bytes) = resp.bytes().await {
+                    netstats::add(netstats::Kind::Images, bytes.len());
                     if let Some(rgb) = color::accent_from_bytes(&bytes) {
                         player.set_accent(Some(rgb));
                     }
@@ -3060,6 +3063,17 @@ fn clear_listens(app: AppS) {
     app.stats.clear();
 }
 
+/// Data Tarn has downloaded and sent, this session and all time.
+#[tauri::command]
+fn net_usage() -> netstats::Usage {
+    netstats::usage()
+}
+
+#[tauri::command]
+fn reset_net_usage() {
+    netstats::reset();
+}
+
 /// Global hotkeys that could not be registered ("action: reason").
 #[tauri::command]
 fn hotkey_errors() -> Vec<String> {
@@ -3855,6 +3869,8 @@ pub fn run() {
             cache_stats,
             get_listens,
             clear_listens,
+            net_usage,
+            reset_net_usage,
             hotkey_errors,
             remember_ui,
             saved_session,

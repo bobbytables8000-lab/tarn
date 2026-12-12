@@ -126,6 +126,7 @@ impl InnerTube {
             }
         }
         let resp = req.json(&body).send().await?;
+        crate::netstats::sent_json(&body);
         let status = resp.status();
         // Persist rotating SIDCC / PSIDCC from Set-Cookie (values not logged).
         let set_cookies: Vec<String> = resp
@@ -135,6 +136,7 @@ impl InnerTube {
             .filter_map(|v| v.to_str().ok().map(|s| s.to_string()))
             .collect();
         let text = resp.text().await.unwrap_or_default();
+        crate::netstats::add(crate::netstats::Kind::Other, text.len());
         let browse = body
             .get("browseId")
             .and_then(|x| x.as_str())
@@ -868,8 +870,10 @@ impl InnerTube {
             .json(&body)
             .send()
             .await?;
+        crate::netstats::sent_json(&body);
         let status = resp.status();
         let text = resp.text().await.unwrap_or_default();
+        crate::netstats::add(crate::netstats::Kind::Other, text.len());
         crate::diag::log(format!(
             "innertube browse(android) {browse_id}: HTTP {status} bytes={}",
             text.len()

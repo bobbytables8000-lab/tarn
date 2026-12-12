@@ -182,6 +182,7 @@ pub fn save(handle: &AppHandle) {
 /// (closing the window can make it unreadable, and the native window saves
 /// its own).
 pub fn save_app(app: &App, geom: Option<WinGeom>) {
+    crate::netstats::flush();
     let mut sess = collect(app, None);
     sess.window = geom;
     if sess.window.is_none() {

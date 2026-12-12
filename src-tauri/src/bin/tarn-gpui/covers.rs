@@ -201,6 +201,7 @@ impl Covers {
                     continue;
                 }
                 let Ok(bytes) = resp.bytes().await else { continue };
+                tarn_lib::netstats::add(tarn_lib::netstats::Kind::Images, bytes.len());
                 if bytes.len() < 64 || is_placeholder(&url, &bytes) {
                     continue;
                 }

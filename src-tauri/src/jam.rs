@@ -290,7 +290,7 @@ async fn host_relay(app: Arc<crate::App>, server: &str, password: &str) -> JamIn
     }
     let created: Created = match req.send().await {
         Ok(r) if r.status() == reqwest::StatusCode::UNAUTHORIZED => return err_info("Wrong server password".into()),
-        Ok(r) if r.status().is_success() => match r.json().await {
+        Ok(r) if r.status().is_success() => match crate::netstats::json(r).await {
             Ok(c) => c,
             Err(_) => return err_info("That doesn't look like a Tarn jam server".into()),
         },
@@ -326,16 +326,18 @@ async fn push_loop(
             _ = stop.changed() => break,
             _ = tokio::time::sleep(POLL) => {}
         }
+        let state = host_state(&app);
         let res = http
             .put(format!("{url}/state"))
             .header("X-Tarn-Host", &room.host_key)
             .timeout(Duration::from_secs(4))
-            .json(&host_state(&app))
+            .json(&state)
             .send()
             .await;
         match res {
             Ok(r) if r.status().is_success() => {
-                let reply: PushReply = r.json().await.unwrap_or_default();
+                crate::netstats::sent_json(&state);
+                let reply: PushReply = crate::netstats::json(r).await.unwrap_or_default();
                 status.guests.store(reply.guests, std::sync::atomic::Ordering::Relaxed);
                 *status.names.lock() = reply.names;
                 *status.error.lock() = None;
@@ -434,6 +436,7 @@ async fn handle_conn(srv: &Host, mut sock: TcpStream, peer: IpAddr) {
             let mut st = host_state(&srv.app);
             st.guests = state_guests;
             let b = serde_json::to_vec(&st).unwrap_or_default();
+            crate::netstats::sent(b.len());
             respond(&mut sock, "200 OK", &b).await;
         }
         ("POST", "/jam/add") => match serde_json::from_slice::<Track>(&req.body) {
@@ -544,6 +547,7 @@ pub async fn add_to_host(track: Track) -> Result<(), String> {
         .send()
         .await
         .map_err(|e| e.to_string())?;
+    crate::netstats::sent_json(&track);
     if r.status().is_success() { Ok(()) } else { Err(format!("Host answered {}", r.status())) }
 }
 
@@ -612,7 +616,7 @@ async fn follow(
                 status.lock().error = Some("The server is busy, retrying".into());
                 continue;
             }
-            Ok(r) => match r.json().await {
+            Ok(r) => match crate::netstats::json(r).await {
                 Ok(s) => s,
                 Err(e) => {
                     status.lock().error = Some(format!("Bad answer from host: {e}"));
