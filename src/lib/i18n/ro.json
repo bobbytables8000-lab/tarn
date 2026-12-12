@@ -644,5 +644,6 @@
   "Whisper didn't hear any words in this song": "Whisper n-a auzit niciun cuvânt în piesa asta",
   "The Whisper model download stalled": "Descărcarea modelului Whisper s-a blocat",
   "The Whisper model download was incomplete": "Descărcarea modelului Whisper a fost incompletă",
-  "Couldn't read the song's audio": "Nu s-a putut citi sunetul piesei"
+  "Couldn't read the song's audio": "Nu s-a putut citi sunetul piesei",
+  "The downloaded Whisper model is damaged": "Modelul Whisper descărcat e deteriorat"
 }

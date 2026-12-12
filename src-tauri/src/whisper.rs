@@ -183,7 +183,9 @@ pub fn delete_model(id: &str) {
         let m = spec(id);
         let busy = g.job.lock().as_ref().is_some_and(|j| j.running() && j.model == m.id);
         if !busy {
-            let _ = std::fs::remove_file(model_path(g, m));
+            let path = model_path(g, m);
+            let _ = std::fs::remove_file(path.with_extension("part"));
+            let _ = std::fs::remove_file(path);
         }
     }
 }
@@ -358,55 +360,154 @@ async fn song_audio(ytm: &Arc<crate::ytm::Ytm>, id: &str) -> Result<Vec<u8>, Str
 }
 
 async fn download_model(m: &ModelSpec, path: &Path, cancel: &AtomicBool, rep: &Reporter) -> Result<(), String> {
-    use std::io::Write;
+    let url = format!("{MODEL_BASE}/{}", m.file);
+    fetch_file(&url, path, m.mb as u64 * 1_000_000, cancel, &|p| rep.set("model", p, None)).await?;
+    // ggml files start with the magic 0x67676d6c ("lmgg" on disk).
+    let mut head = [0u8; 4];
+    let ok = std::fs::File::open(path).and_then(|mut f| std::io::Read::read_exact(&mut f, &mut head)).is_ok() && &head == b"lmgg";
+    if !ok {
+        let _ = std::fs::remove_file(path);
+        return Err("The downloaded Whisper model is damaged".into());
+    }
+    Ok(())
+}
+
+/// What one request of a download came to.
+enum Got {
+    Done,
+    /// Worth another go (dropped connection, stall, short body, 5xx).
+    Retry(String),
+    Fail(String),
+}
+
+/// Download `url` to `path` through `path.part`, picking up where a dropped
+/// connection (or an earlier run) left off. `guess` sizes the progress bar
+/// until the server says how big the file is.
+async fn fetch_file(url: &str, path: &Path, guess: u64, cancel: &AtomicBool, progress: &(dyn Fn(f32) + Sync)) -> Result<(), String> {
     let http = reqwest::Client::builder()
         .connect_timeout(std::time::Duration::from_secs(20))
         .user_agent(concat!("tarn/", env!("CARGO_PKG_VERSION")))
         .build()
         .map_err(|e| e.to_string())?;
-    let url = format!("{MODEL_BASE}/{}", m.file);
-    let mut resp = http.get(&url).send().await.and_then(|r| r.error_for_status()).map_err(|e| format!("Couldn't download the Whisper model ({e})"))?;
-    let total = resp.content_length().unwrap_or(m.mb as u64 * 1024 * 1024);
     let part = path.with_extension("part");
-    let mut f = std::fs::File::create(&part).map_err(|e| e.to_string())?;
-    let mut got = 0u64;
-    let mut head = Vec::new();
+    let mut total: Option<u64> = None;
+    let mut fails = 0u32;
     loop {
         if cancel.load(Ordering::Relaxed) {
-            drop(f);
-            let _ = std::fs::remove_file(&part);
             return Err("cancelled".into());
         }
-        let next = tokio::time::timeout(std::time::Duration::from_secs(45), resp.chunk()).await;
-        let chunk = match next {
-            Ok(Ok(Some(c))) => c,
-            Ok(Ok(None)) => break,
-            Ok(Err(e)) => {
-                let _ = std::fs::remove_file(&part);
-                return Err(format!("Couldn't download the Whisper model ({e})"));
-            }
-            Err(_) => {
-                let _ = std::fs::remove_file(&part);
-                return Err("The Whisper model download stalled".into());
-            }
-        };
-        if head.len() < 4 {
-            head.extend_from_slice(&chunk[..chunk.len().min(4 - head.len())]);
+        let have = std::fs::metadata(&part).map(|m| m.len()).unwrap_or(0);
+        if total == Some(have) {
+            break;
         }
-        crate::netstats::add(crate::netstats::Kind::Other, chunk.len());
-        f.write_all(&chunk).map_err(|e| e.to_string())?;
-        got += chunk.len() as u64;
-        rep.set("model", got as f32 / total.max(1) as f32, None);
-    }
-    f.flush().map_err(|e| e.to_string())?;
-    drop(f);
-    // ggml files start with the magic 0x67676d6c ("lmgg" on disk).
-    let complete = resp.content_length().is_none_or(|n| n == got);
-    if !complete || head != b"lmgg" {
-        let _ = std::fs::remove_file(&part);
-        return Err("The Whisper model download was incomplete".into());
+        match fetch_once(&http, url, &part, have, &mut total, guess, cancel, progress).await {
+            Got::Done => {
+                let have = std::fs::metadata(&part).map(|m| m.len()).unwrap_or(0);
+                if total.is_none_or(|t| t == have) {
+                    break;
+                }
+                fails += 1;
+                if fails >= 6 {
+                    return Err("The Whisper model download was incomplete".into());
+                }
+            }
+            Got::Retry(e) => {
+                fails += 1;
+                if fails >= 6 {
+                    return Err(e);
+                }
+                tokio::time::sleep(std::time::Duration::from_secs(fails as u64)).await;
+            }
+            Got::Fail(e) => return Err(e),
+        }
     }
     std::fs::rename(&part, path).map_err(|e| e.to_string())
+}
+
+#[allow(clippy::too_many_arguments)]
+async fn fetch_once(
+    http: &reqwest::Client,
+    url: &str,
+    part: &Path,
+    have: u64,
+    total: &mut Option<u64>,
+    guess: u64,
+    cancel: &AtomicBool,
+    progress: &(dyn Fn(f32) + Sync),
+) -> Got {
+    use std::io::Write;
+    let mut req = http.get(url);
+    if have > 0 {
+        req = req.header(reqwest::header::RANGE, format!("bytes={have}-"));
+    }
+    let mut resp = match req.send().await {
+        Ok(r) => r,
+        Err(e) => return Got::Retry(format!("Couldn't download the Whisper model ({e})")),
+    };
+    let st = resp.status();
+    if st == reqwest::StatusCode::RANGE_NOT_SATISFIABLE {
+        // The part file doesn't fit what the server has: start over.
+        let _ = std::fs::remove_file(part);
+        return Got::Retry("The Whisper model download was incomplete".into());
+    }
+    if st.is_server_error() || st == reqwest::StatusCode::TOO_MANY_REQUESTS {
+        return Got::Retry(format!("Couldn't download the Whisper model ({st})"));
+    }
+    if !st.is_success() {
+        return Got::Fail(format!("Couldn't download the Whisper model ({st})"));
+    }
+    // Read the size before the body: reqwest's content_length() is what is
+    // left to read, so it says 0 once the body is in.
+    let len = resp.content_length();
+    let resumed = st == reqwest::StatusCode::PARTIAL_CONTENT;
+    let start = if resumed {
+        // "bytes 1000-1999/2000"
+        let cr = resp.headers().get(reqwest::header::CONTENT_RANGE).and_then(|v| v.to_str().ok()).unwrap_or("");
+        let from = cr.strip_prefix("bytes ").and_then(|r| r.split('-').next()).and_then(|n| n.trim().parse::<u64>().ok());
+        if from != Some(have) {
+            let _ = std::fs::remove_file(part);
+            return Got::Retry("The Whisper model download was incomplete".into());
+        }
+        if let Some(t) = cr.rsplit('/').next().and_then(|n| n.trim().parse::<u64>().ok()) {
+            *total = Some(t);
+        } else if let Some(l) = len {
+            *total = Some(have + l);
+        }
+        have
+    } else {
+        *total = len;
+        0
+    };
+    let f = if resumed { std::fs::OpenOptions::new().append(true).open(part) } else { std::fs::File::create(part) };
+    let mut f = match f {
+        Ok(f) => f,
+        Err(e) => return Got::Fail(e.to_string()),
+    };
+    let size = total.unwrap_or(guess).max(1);
+    let mut at = start;
+    progress(at as f32 / size as f32);
+    loop {
+        if cancel.load(Ordering::Relaxed) {
+            // Keep the part file: Try again picks up from here.
+            return Got::Fail("cancelled".into());
+        }
+        let chunk = match tokio::time::timeout(std::time::Duration::from_secs(45), resp.chunk()).await {
+            Ok(Ok(Some(c))) => c,
+            Ok(Ok(None)) => break,
+            Ok(Err(e)) => return Got::Retry(format!("Couldn't download the Whisper model ({e})")),
+            Err(_) => return Got::Retry("The Whisper model download stalled".into()),
+        };
+        crate::netstats::add(crate::netstats::Kind::Other, chunk.len());
+        if let Err(e) = f.write_all(&chunk) {
+            return Got::Fail(e.to_string());
+        }
+        at += chunk.len() as u64;
+        progress((at as f32 / size as f32).min(1.));
+    }
+    if let Err(e) = f.flush() {
+        return Got::Fail(e.to_string());
+    }
+    Got::Done
 }
 
 // ---- audio -------------------------------------------------------------------------
@@ -1007,5 +1108,85 @@ mod tests {
         assert!((low.len() as i64 - 32000).abs() <= 1);
         assert!((rms(&low) - 0.707).abs() < 0.02, "{}", rms(&low));
         assert!(rms(&high) < 0.02, "{}", rms(&high));
+    }
+}
+
+#[cfg(test)]
+mod download_tests {
+    use super::fetch_file;
+    use std::io::{Read, Write};
+    use std::sync::atomic::AtomicBool;
+
+    /// A tiny HTTP server for `body`. The first `drops` answers stop halfway
+    /// (a dropped connection); Range requests get 206.
+    fn serve(body: Vec<u8>, drops: usize, ranges: bool) -> (String, std::sync::Arc<std::sync::Mutex<Vec<String>>>) {
+        let l = std::net::TcpListener::bind("127.0.0.1:0").unwrap();
+        let url = format!("http://{}/m.bin", l.local_addr().unwrap());
+        let seen = std::sync::Arc::new(std::sync::Mutex::new(Vec::new()));
+        let log = seen.clone();
+        std::thread::spawn(move || {
+            for (n, c) in l.incoming().enumerate() {
+                let Ok(mut c) = c else { break };
+                let mut buf = [0u8; 4096];
+                let k = c.read(&mut buf).unwrap_or(0);
+                let req = String::from_utf8_lossy(&buf[..k]).to_lowercase();
+                let from = req
+                    .lines()
+                    .find_map(|l| l.strip_prefix("range: bytes="))
+                    .and_then(|r| r.trim_end_matches('-').trim_end_matches("-\r").split('-').next().map(|x| x.trim().to_string()))
+                    .and_then(|x| x.parse::<usize>().ok())
+                    .filter(|_| ranges);
+                log.lock().unwrap().push(from.map(|f| format!("range {f}")).unwrap_or("full".into()));
+                let (head, part) = match from {
+                    Some(f) => (format!("HTTP/1.1 206 Partial Content\r\nContent-Length: {}\r\nContent-Range: bytes {}-{}/{}\r\nConnection: close\r\n\r\n", body.len() - f, f, body.len() - 1, body.len()), &body[f..]),
+                    None => (format!("HTTP/1.1 200 OK\r\nContent-Length: {}\r\nConnection: close\r\n\r\n", body.len()), &body[..]),
+                };
+                let _ = c.write_all(head.as_bytes());
+                let cut = if n < drops { part.len() / 2 } else { part.len() };
+                let _ = c.write_all(&part[..cut]);
+                let _ = c.flush();
+            }
+        });
+        (url, seen)
+    }
+
+    fn body() -> Vec<u8> {
+        let mut b = b"lmgg".to_vec();
+        b.extend((0..300_000u32).map(|i| (i % 251) as u8));
+        b
+    }
+
+    #[tokio::test]
+    async fn whole_file_is_kept() {
+        let dir = std::env::temp_dir().join(format!("tarn-wdl-{}", std::process::id()));
+        let _ = std::fs::create_dir_all(&dir);
+        let path = dir.join("a.bin");
+        let (url, _) = serve(body(), 0, true);
+        fetch_file(&url, &path, 1, &AtomicBool::new(false), &|_| {}).await.unwrap();
+        assert_eq!(std::fs::read(&path).unwrap(), body());
+        assert!(!path.with_extension("part").exists());
+    }
+
+    #[tokio::test]
+    async fn dropped_download_resumes() {
+        let dir = std::env::temp_dir().join(format!("tarn-wdl-{}", std::process::id()));
+        let _ = std::fs::create_dir_all(&dir);
+        let path = dir.join("b.bin");
+        let (url, seen) = serve(body(), 1, true);
+        fetch_file(&url, &path, 1, &AtomicBool::new(false), &|_| {}).await.unwrap();
+        assert_eq!(std::fs::read(&path).unwrap(), body());
+        let seen = seen.lock().unwrap().clone();
+        assert_eq!(seen[0], "full");
+        assert!(seen[1].starts_with("range "), "{seen:?}");
+    }
+
+    #[tokio::test]
+    async fn server_without_ranges_starts_over() {
+        let dir = std::env::temp_dir().join(format!("tarn-wdl-{}", std::process::id()));
+        let _ = std::fs::create_dir_all(&dir);
+        let path = dir.join("c.bin");
+        let (url, _) = serve(body(), 1, false);
+        fetch_file(&url, &path, 1, &AtomicBool::new(false), &|_| {}).await.unwrap();
+        assert_eq!(std::fs::read(&path).unwrap(), body());
     }
 }
