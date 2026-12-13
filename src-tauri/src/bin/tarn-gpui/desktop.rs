@@ -134,18 +134,17 @@ pub fn main_options(bounds: WindowBounds) -> WindowOptions {
 
 /// macOS keeps its traffic lights over our title bar (tauri.macos.conf.json:
 /// Overlay title bar, hidden title, lights at 16,12). Elsewhere the window is
-/// undecorated and the title bar draws its own buttons.
+/// undecorated and the title bar draws its own buttons; the title still names
+/// the window in the taskbar, Alt+Tab and the window manager.
 fn main_titlebar() -> Option<gpui::TitlebarOptions> {
-    if cfg!(target_os = "macos") {
-        Some(gpui::TitlebarOptions {
-            title: Some("Tarn".into()),
-            appears_transparent: true,
-            traffic_light_position: Some(point(px(16.), px(12.))),
-        })
-    } else {
-        None
-    }
+    Some(gpui::TitlebarOptions {
+        title: Some(WINDOW_TITLE.into()),
+        appears_transparent: true,
+        traffic_light_position: cfg!(target_os = "macos").then(|| point(px(16.), px(12.))),
+    })
 }
+
+pub const WINDOW_TITLE: &str = "Tarn";
 
 /// First window: make the app's state, remember it and wire the window.
 pub fn first_window(window: &mut Window, cx: &mut App) -> Entity<Tarn> {
@@ -187,6 +186,9 @@ pub fn first_window(window: &mut Window, cx: &mut App) -> Entity<Tarn> {
 }
 
 fn attach(window: &mut Window, root: &Entity<Tarn>, cx: &mut App) {
+    // gpui's macOS window ignores TitlebarOptions::title, so Mission Control,
+    // the Window menu and Cmd+` would list an untitled window.
+    window.set_window_title(WINDOW_TITLE);
     let fh = root.read(cx).focus.clone();
     window.focus(&fh, cx);
     // The window manager's close (Alt+F4, dock, taskbar) does what the
