@@ -8446,6 +8446,7 @@ dependencies = [
  "tauri-plugin-single-instance",
  "tauri-plugin-updater",
  "tokio",
+ "tokio-tungstenite",
  "tray-icon",
  "unicode-normalization",
  "unicode-segmentation",

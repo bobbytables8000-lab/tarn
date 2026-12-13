@@ -710,5 +710,14 @@
   "Loop a section (A-B)": "Buclă pe o porțiune (A-B)",
   "Set loop start (A)": "Marchează începutul buclei (A)",
   "Set loop end (B)": "Marchează sfârșitul buclei (B)",
-  "Stop looping": "Oprește bucla"
+  "Stop looping": "Oprește bucla",
+  "Vibrates a toy connected in Intiface Central to the bass. Off each time Tarn starts": "Vibrează pe bas o jucărie conectată în Intiface Central. Oprit la fiecare pornire Tarn",
+  "Connecting to Intiface Central…": "Se conectează la Intiface Central…",
+  "Connected. No vibrating device yet, pair one in Intiface Central": "Conectat. Niciun dispozitiv cu vibrații încă, asociază unul în Intiface Central",
+  "Connected. Vibrating devices: {n}": "Conectat. Dispozitive cu vibrații: {n}",
+  "Couldn't reach Intiface Central. Open it and start its server": "Intiface Central nu răspunde. Deschide-l și pornește serverul",
+  "Bass haptics": "Vibrații pe bas",
+  "Haptics strength limit": "Limita vibrațiilor pe bas",
+  "Stop the haptics": "Oprește vibrațiile",
+  "Haptics: stop": "Vibrații: stop"
 }

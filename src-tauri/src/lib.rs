@@ -9,6 +9,10 @@ pub mod decode;
 mod eq;
 mod fx;
 mod viz;
+#[cfg(feature = "native")]
+mod haptics;
+#[cfg(feature = "native")]
+pub use haptics::Status as HapticsStatus;
 mod output;
 mod innertube;
 mod player_client;

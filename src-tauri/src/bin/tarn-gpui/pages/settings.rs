@@ -15,6 +15,8 @@ use gpui::{
 use serde::Deserialize;
 use serde_json::json;
 
+use crate::player::{haptics_max, HAPTICS_MAX};
+use tarn_lib::HapticsStatus;
 use crate::app::{Tarn, ToastKind, View};
 use crate::i18n::{tr, trf};
 use crate::input::{InputEvent, TextInput};
@@ -2089,6 +2091,29 @@ impl Tarn {
             let names: Vec<&str> = EQ_PRESETS.iter().map(|p| p.1).collect();
             v.push(It { text: format!("{label} {meta} {} {}", names.join(" "), EQ_LABELS.join(" ")), el, row: true });
         }
+        let status = self.haptics_status(cx);
+        let meta = match status {
+            HapticsStatus::Off => tr("Vibrates a toy connected in Intiface Central to the bass. Off each time Tarn starts"),
+            HapticsStatus::Connecting => tr("Connecting to Intiface Central…"),
+            HapticsStatus::Ready(0) => tr("Connected. No vibrating device yet, pair one in Intiface Central"),
+            HapticsStatus::Ready(n) => trf("Connected. Vibrating devices: {n}", &[("n", &n.to_string())]),
+            HapticsStatus::Failed(_) => tr("Couldn't reach Intiface Central. Open it and start its server"),
+        };
+        let on = matches!(status, HapticsStatus::Connecting | HapticsStatus::Ready(_));
+        v.push(self.tog_row("haptics", None, tr("Bass haptics"), Some(meta), on, false, |this, on, cx| this.set_haptics(on, cx), t, cx));
+        let opts = [25u32, 50, 75, 100].map(|p| (p.to_string(), format!("{p}%"))).to_vec();
+        v.push(self.dd_row(
+            tiny,
+            "haptics_max",
+            None,
+            tr("Haptics strength limit"),
+            None,
+            &haptics_max().to_string(),
+            opts,
+            Rc::new(|this, v, cx| this.set_haptics_max(v.parse().unwrap_or(HAPTICS_MAX), cx)),
+            t,
+            cx,
+        ));
         v
     }
 

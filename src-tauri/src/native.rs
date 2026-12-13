@@ -18,6 +18,8 @@ pub struct Backend {
     pub app: AppS,
     pub host: Host,
     pub bus: Bus,
+    #[cfg(feature = "native")]
+    haptics: crate::haptics::Haptics,
 }
 
 impl Backend {
@@ -52,7 +54,13 @@ impl Backend {
                 let _ = crate::remote::start(app2, host2).await;
             });
         }
-        let me = Self { app: AppS(app), host, bus };
+        let me = Self {
+            app: AppS(app),
+            host,
+            bus,
+            #[cfg(feature = "native")]
+            haptics: Default::default(),
+        };
         me.open_args(&std::env::args().skip(1).collect::<Vec<_>>(), false);
         Ok(me)
     }
@@ -128,6 +136,25 @@ impl Backend {
         self.app.player.set_trim(mult);
     }
 
+    #[cfg(feature = "native")]
+    pub fn set_haptics(&self, on: bool) {
+        if on {
+            self.haptics.start(self.app.player.clone());
+        } else {
+            self.haptics.stop();
+        }
+    }
+
+    #[cfg(feature = "native")]
+    pub fn set_haptics_max(&self, percent: u32) {
+        self.haptics.set_max(percent);
+    }
+
+    #[cfg(feature = "native")]
+    pub fn haptics_status(&self) -> crate::HapticsStatus {
+        self.haptics.status()
+    }
+
     /// Save the playback session; `geom` is the window (physical px).
     pub fn save_session(&self, geom: Option<crate::persist::WinGeom>) {
         crate::persist::save_app(&self.app.0, geom);
@@ -140,6 +167,11 @@ impl Backend {
 
     /// Quitting: save the session and flush listening stats.
     pub fn shutdown(&self, geom: Option<crate::persist::WinGeom>) {
+        // Give the stop message a moment to leave before the process does.
+        #[cfg(feature = "native")]
+        if self.haptics.stop() {
+            std::thread::sleep(std::time::Duration::from_millis(150));
+        }
         self.save_session(geom);
         self.app.stats.flush();
         crate::close_login_helper();

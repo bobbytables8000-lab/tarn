@@ -11,7 +11,9 @@ use gpui::{
 };
 use serde_json::json;
 
-use crate::app::Tarn;
+use crate::app::{Tarn, ToastKind};
+use crate::bridge::Bridge;
+use tarn_lib::HapticsStatus;
 use crate::i18n::{tr, trf};
 use crate::menus::MenuEntry;
 use crate::shell::PLAYER;
@@ -24,6 +26,14 @@ use crate::ui::{self, cover, Btn, CoverOpts, IconBtn};
 pub enum SleepMode {
     Time { at: Instant },
     Track { id: String },
+}
+
+const HAPTICS_KEY: &str = "tarn.haptics_max";
+pub const HAPTICS_MAX: u32 = 50;
+
+/// Saved strength limit of the bass haptics, percent.
+pub fn haptics_max() -> u32 {
+    crate::store::get(HAPTICS_KEY).unwrap_or(HAPTICS_MAX)
 }
 
 /// State the player bar keeps beside `PlayerState`.
@@ -359,6 +369,43 @@ impl Tarn {
         self.set_volume_precise(v, cx);
     }
 
+    pub fn haptics_status(&self, cx: &Context<Self>) -> HapticsStatus {
+        cx.global::<Bridge>().be.as_ref().map(|b| b.haptics_status()).unwrap_or_default()
+    }
+
+    pub fn set_haptics_max(&mut self, percent: u32, cx: &mut Context<Self>) {
+        crate::store::set(HAPTICS_KEY, &percent);
+        if let Some(be) = &cx.global::<Bridge>().be {
+            be.set_haptics_max(percent);
+        }
+        cx.notify();
+    }
+
+    pub fn set_haptics(&mut self, on: bool, cx: &mut Context<Self>) {
+        let Some(be) = cx.global::<Bridge>().be.clone() else { return };
+        be.set_haptics_max(haptics_max());
+        be.set_haptics(on);
+        if on {
+            self.watch_haptics(cx);
+        }
+        cx.notify();
+    }
+
+    /// The connection changes on its own, so repaint until it ends.
+    fn watch_haptics(&mut self, cx: &mut Context<Self>) {
+        self.after(500, cx, |this, cx| {
+            match this.haptics_status(cx) {
+                HapticsStatus::Off => {}
+                HapticsStatus::Failed(e) => {
+                    eprintln!("haptics: {e}");
+                    this.toast(tr("Couldn't reach Intiface Central. Open it and start its server"), ToastKind::Error, 4200, cx);
+                }
+                _ => this.watch_haptics(cx),
+            }
+            cx.notify();
+        });
+    }
+
     /// Mark A, then B, then clear.
     pub fn cycle_ab(&mut self, cx: &mut Context<Self>) {
         self.send("ab_loop", json!({}), cx);
@@ -413,18 +460,37 @@ impl Tarn {
             .child(self.pui.seek.clone());
         let speed = self.settings.speed;
         let fx_on = (speed - 1.).abs() > 1e-9 || self.settings.reverb > 0.;
+        let mut chips = div().absolute().right(px(10.)).top(px(14.)).flex().gap(px(6.));
+        if matches!(self.haptics_status(cx), HapticsStatus::Connecting | HapticsStatus::Ready(_)) {
+            let tc = t.text;
+            chips = chips.child(
+                div()
+                    .id("haptics-chip")
+                    .px(px(7.))
+                    .py(px(1.))
+                    .border_1()
+                    .border_color(t.accent)
+                    .rounded_full()
+                    .bg(t.bg_player)
+                    .text_color(t.text_2)
+                    .text_size(px(10.5))
+                    .line_height(px(14.))
+                    .cursor_pointer()
+                    .hover(move |s| s.text_color(tc))
+                    .tooltip(ui::tooltip(tr("Stop the haptics")))
+                    .on_click(cx.listener(|this, _, _, cx| this.set_haptics(false, cx)))
+                    .child(SharedString::from(tr("Haptics: stop"))),
+            );
+        }
         if let Some(a) = self.player.loop_a {
             let (label, tip) = match self.player.loop_b {
                 Some(b) => (format!("A-B {}–{}", fmt_time(a as f32), fmt_time(b as f32)), tr("Stop looping")),
                 None => (format!("A {}", fmt_time(a as f32)), tr("Set loop end (B)")),
             };
             let tc = t.text;
-            seek = seek.child(
+            chips = chips.child(
                 div()
                     .id("ab-chip")
-                    .absolute()
-                    .right(px(if fx_on { 84. } else { 10. }))
-                    .top(px(14.))
                     .px(px(7.))
                     .py(px(1.))
                     .border_1()
@@ -449,12 +515,9 @@ impl Tarn {
                 _ => format!("{}×", (speed * 100.).round() / 100.).into(),
             };
             let (tc, bc) = (t.text, crate::theme::white_a(0.4));
-            seek = seek.child(
+            chips = chips.child(
                 div()
                     .id("speed-chip")
-                    .absolute()
-                    .right(px(10.))
-                    .top(px(14.))
                     .px(px(7.))
                     .py(px(1.))
                     .border_1()
@@ -471,6 +534,8 @@ impl Tarn {
                     .child(label),
             );
         }
+
+        seek = seek.child(chips);
 
         let now = self.render_now(side_w, window, cx);
         let ctrls = self.render_ctrls(ctrl_gap, cx);

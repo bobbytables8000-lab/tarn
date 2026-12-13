@@ -9,6 +9,7 @@ const RING: usize = 8192;
 pub const FFT: usize = 2048;
 
 static ON: AtomicBool = AtomicBool::new(false);
+static HAPTICS: AtomicBool = AtomicBool::new(false);
 static POS: AtomicUsize = AtomicUsize::new(0);
 static CH: AtomicU32 = AtomicU32::new(2);
 static SR: AtomicU32 = AtomicU32::new(44_100);
@@ -20,9 +21,21 @@ pub fn set_on(on: bool) {
     ON.store(on, Ordering::Relaxed);
 }
 
+/// Haptics listen to the same samples, visualizer open or not.
+#[cfg(feature = "native")]
+pub fn set_haptics(on: bool) {
+    HAPTICS.store(on, Ordering::Relaxed);
+}
+
 #[inline]
 pub fn on() -> bool {
-    ON.load(Ordering::Relaxed)
+    ON.load(Ordering::Relaxed) || HAPTICS.load(Ordering::Relaxed)
+}
+
+/// Samples pushed so far; it stands still while nothing plays.
+#[cfg(feature = "native")]
+pub fn position() -> usize {
+    POS.load(Ordering::Relaxed)
 }
 
 /// Stream format of the samples being pushed.
@@ -96,8 +109,8 @@ fn fft(re: &mut [f32], im: &mut [f32]) {
     }
 }
 
-/// Band levels 0..=1 for `bands` log-spaced bands from 40 Hz to 16 kHz.
-pub fn spectrum_of(samples: &[f32], sr: u32, bands: usize) -> Vec<f32> {
+/// Hann-windowed FFT of `samples` (length a power of two).
+fn transform(samples: &[f32]) -> (Vec<f32>, Vec<f32>) {
     let n = samples.len();
     let mut re: Vec<f32> = samples
         .iter()
@@ -106,6 +119,31 @@ pub fn spectrum_of(samples: &[f32], sr: u32, bands: usize) -> Vec<f32> {
         .collect();
     let mut im = vec![0f32; n];
     fft(&mut re, &mut im);
+    (re, im)
+}
+
+/// Strength of 40..150 Hz, 0..=1: silent below -30 dB, full from -6 dB.
+#[cfg(any(feature = "native", test))]
+fn bass_of(samples: &[f32], sr: u32) -> f32 {
+    let (re, im) = transform(samples);
+    let bin_hz = sr as f32 / samples.len() as f32;
+    let mag = ((40.0 / bin_hz).ceil() as usize..=(150.0 / bin_hz) as usize)
+        .map(|i| (re[i] * re[i] + im[i] * im[i]).sqrt())
+        .fold(0f32, f32::max);
+    let db = 20.0 * (mag / (samples.len() as f32 / 4.0)).max(1e-9).log10();
+    ((db + 30.0) / 24.0).clamp(0.0, 1.0)
+}
+
+/// Bass in the output right now.
+#[cfg(feature = "native")]
+pub fn bass() -> f32 {
+    bass_of(&window(), SR.load(Ordering::Relaxed))
+}
+
+/// Band levels 0..=1 for `bands` log-spaced bands from 40 Hz to 16 kHz.
+pub fn spectrum_of(samples: &[f32], sr: u32, bands: usize) -> Vec<f32> {
+    let n = samples.len();
+    let (re, im) = transform(samples);
     let bin_hz = sr as f32 / n as f32;
     let (lo, hi) = (40f32, 16_000f32.min(sr as f32 / 2.0));
     (0..bands)
@@ -152,6 +190,16 @@ mod tests {
         assert!((16..=18).contains(&top), "band {top} {b:?}");
         assert!(b[top] > 0.8);
         assert!(b[2] < 0.3, "low band quiet: {}", b[2]);
+    }
+
+    #[test]
+    fn bass_hears_lows_only() {
+        let tone = |hz: f32| -> Vec<f32> {
+            (0..FFT).map(|i| (2.0 * std::f32::consts::PI * hz * i as f32 / 44_100.0).sin() * 0.6).collect()
+        };
+        assert!(bass_of(&tone(80.0), 44_100) > 0.9);
+        assert_eq!(bass_of(&tone(2000.0), 44_100), 0.0);
+        assert_eq!(bass_of(&vec![0.0; FFT], 44_100), 0.0);
     }
 
     #[test]
