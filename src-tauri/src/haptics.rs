@@ -59,7 +59,6 @@ impl Haptics {
         let (tx, rx) = watch::channel(false);
         *self.0.stop.lock() = Some(tx);
         *self.0.status.lock() = Status::Connecting;
-        crate::viz::set_haptics(true);
         let shared = self.0.clone();
         tauri::async_runtime::spawn(async move {
             let report = |s: Status| {
@@ -67,9 +66,11 @@ impl Haptics {
                     *shared.status.lock() = s;
                 }
             };
-            let end = session(URL, bass_follower(player), &shared.max, &report, rx).await;
+            let _tap = crate::viz::listen();
+            let mut bass = bass_follower(player);
+            let level = move || bass().unwrap_or(0.0);
+            let end = session(URL, level, &shared.max, &report, rx).await;
             if shared.run.load(Ordering::SeqCst) == run {
-                crate::viz::set_haptics(false);
                 report(end.map_or_else(Status::Failed, |()| Status::Off));
             }
         });
@@ -79,22 +80,23 @@ impl Haptics {
     pub fn stop(&self) -> bool {
         let Some(tx) = self.0.stop.lock().take() else { return false };
         self.0.run.fetch_add(1, Ordering::SeqCst);
-        crate::viz::set_haptics(false);
         *self.0.status.lock() = Status::Off;
         tx.send(true).is_ok()
     }
 }
 
-/// Bass level with a fast rise and a short tail. Zero when the music is
-/// paused, buffering or muted.
-fn bass_follower(player: Player) -> impl FnMut() -> f32 {
-    let (mut last_pos, mut level) = (0, 0f32);
+/// Bass level with a fast rise and a short tail. `None` while the music is
+/// paused, buffering or muted. Needs a `viz::listen` guard to hear anything.
+pub(crate) fn bass_follower(player: Player) -> impl FnMut() -> Option<f32> {
+    let mut level = 0f32;
     move || {
-        let pos = crate::viz::position();
-        let playing = pos != last_pos && player.volume() > 0.0;
-        last_pos = pos;
-        level = if playing { crate::viz::bass().max(level * 0.7) } else { 0.0 };
-        level
+        // The mixer keeps writing silence while paused, so ask the player.
+        if !player.is_playing() || player.volume() == 0.0 {
+            level = 0.0;
+            return None;
+        }
+        level = crate::viz::bass().max(level * 0.7);
+        Some(level)
     }
 }
 

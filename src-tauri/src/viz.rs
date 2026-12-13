@@ -9,7 +9,8 @@ const RING: usize = 8192;
 pub const FFT: usize = 2048;
 
 static ON: AtomicBool = AtomicBool::new(false);
-static HAPTICS: AtomicBool = AtomicBool::new(false);
+/// Features other than the visualizer that are reading the samples.
+static LISTENERS: AtomicUsize = AtomicUsize::new(0);
 static POS: AtomicUsize = AtomicUsize::new(0);
 static CH: AtomicU32 = AtomicU32::new(2);
 static SR: AtomicU32 = AtomicU32::new(44_100);
@@ -21,22 +22,28 @@ pub fn set_on(on: bool) {
     ON.store(on, Ordering::Relaxed);
 }
 
-/// Haptics listen to the same samples, visualizer open or not.
+/// Keeps the samples coming until dropped, visualizer open or not.
 #[cfg(feature = "native")]
-pub fn set_haptics(on: bool) {
-    HAPTICS.store(on, Ordering::Relaxed);
+pub fn listen() -> Listening {
+    LISTENERS.fetch_add(1, Ordering::Relaxed);
+    Listening
+}
+
+#[cfg(feature = "native")]
+pub struct Listening;
+
+#[cfg(feature = "native")]
+impl Drop for Listening {
+    fn drop(&mut self) {
+        LISTENERS.fetch_sub(1, Ordering::Relaxed);
+    }
 }
 
 #[inline]
 pub fn on() -> bool {
-    ON.load(Ordering::Relaxed) || HAPTICS.load(Ordering::Relaxed)
+    ON.load(Ordering::Relaxed) || LISTENERS.load(Ordering::Relaxed) > 0
 }
 
-/// Samples pushed so far; it stands still while nothing plays.
-#[cfg(feature = "native")]
-pub fn position() -> usize {
-    POS.load(Ordering::Relaxed)
-}
 
 /// Stream format of the samples being pushed.
 pub fn set_format(sr: u32, ch: u16) {

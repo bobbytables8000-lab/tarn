@@ -743,7 +743,43 @@ impl Tarn {
         .detach();
     }
 
+    /// A pasted Spotify link becomes its track list, to look over before importing.
+    fn imp_spotify(&mut self, id: String, cx: &mut Context<Self>) {
+        if self.off.offline {
+            self.info(tr("You're offline. Only downloaded songs play."), 2600, cx);
+            return;
+        }
+        let bridge = cx.global::<crate::bridge::Bridge>().clone();
+        let fetch = bridge.run(tarn_lib::spotify::playlist(bridge.http.clone(), id));
+        self.info(tr("Reading the Spotify playlist…"), 2600, cx);
+        cx.spawn(async move |this, cx| {
+            let result = fetch.await.unwrap_or_else(|| Err("cancelled".into()));
+            let _ = this.update(cx, |this, cx| {
+                // The dialog may have been closed or edited in the meantime.
+                if tarn_lib::spotify::playlist_id(this.dlg.imp_text.read(cx).value()).is_none() {
+                    return;
+                }
+                let Some(Dialog::ImportPlaylist(imp)) = this.dialog.as_mut() else { return };
+                match result {
+                    Ok((name, lines)) => {
+                        imp.error.clear();
+                        this.dlg.imp_text.update(cx, |i, cx| i.set_value(&lines.join("\n"), cx));
+                        if this.dlg.imp_name.read(cx).value().trim().is_empty() {
+                            this.dlg.imp_name.update(cx, |i, cx| i.set_value(&name, cx));
+                        }
+                    }
+                    Err(e) => imp.error = format!("Spotify: {e}"),
+                }
+                cx.notify();
+            });
+        })
+        .detach();
+    }
+
     fn imp_start(&mut self, cx: &mut Context<Self>) {
+        if let Some(id) = tarn_lib::spotify::playlist_id(self.dlg.imp_text.read(cx).value()) {
+            return self.imp_spotify(id, cx);
+        }
         let rows = parse_import(self.dlg.imp_text.read(cx).value());
         let title = self.dlg.imp_name.read(cx).value().trim().to_string();
         let Some(Dialog::ImportPlaylist(imp)) = self.dialog.as_mut() else { return };
@@ -1095,7 +1131,7 @@ impl Tarn {
                 // The hint mixes the UI font with a monospace <code>.
                 let a = tr("Paste a list (one song per line,");
                 let code = tr("Artist - Title");
-                let rest = ") or a CSV, or pick a file. CSV exports from Tarn or Exportify (Spotify) work as they are. Songs are matched by searching YouTube Music.";
+                let rest = "), a CSV or a public Spotify playlist link, or pick a file. CSV exports from Tarn or Exportify (Spotify) work as they are. Songs are matched by searching YouTube Music.";
                 let text = format!("{a} {code}{rest}");
                 let base = gpui::Font { family: ui::fam(13.).into(), features: ui::features(), fallbacks: None, weight: gpui::FontWeight(400.), style: gpui::FontStyle::Normal };
                 let mono = gpui::Font { family: "DejaVu Sans Mono".into(), features: Default::default(), fallbacks: None, weight: gpui::FontWeight(400.), style: gpui::FontStyle::Normal };
@@ -1149,7 +1185,13 @@ impl Tarn {
                 if !error.is_empty() {
                     b = b.child(div().mb(px(10.)).text_size(px(12.)).text_color(hex(0xff6b6b)).child(error));
                 }
-                let label = if count > 0 { format!("Import {count} songs") } else { "Import songs".to_string() };
+                let label = if tarn_lib::spotify::playlist_id(x.read(cx).value()).is_some() {
+                    tr("Load from Spotify")
+                } else if count > 0 {
+                    format!("Import {count} songs")
+                } else {
+                    "Import songs".to_string()
+                };
                 b = b.child(
                     div()
                         .flex()

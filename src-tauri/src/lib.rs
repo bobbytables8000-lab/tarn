@@ -12,6 +12,12 @@ mod viz;
 #[cfg(feature = "native")]
 mod haptics;
 #[cfg(feature = "native")]
+mod integrations;
+#[cfg(feature = "native")]
+pub mod spotify;
+#[cfg(feature = "native")]
+pub use integrations::{home_assistant_yaml, Config as Integrations, Kind as Integration, Note as IntegrationNote, OVERLAY_URL};
+#[cfg(feature = "native")]
 pub use haptics::Status as HapticsStatus;
 mod output;
 mod innertube;

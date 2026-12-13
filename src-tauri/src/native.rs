@@ -20,6 +20,8 @@ pub struct Backend {
     pub bus: Bus,
     #[cfg(feature = "native")]
     haptics: crate::haptics::Haptics,
+    #[cfg(feature = "native")]
+    hub: Arc<crate::integrations::Hub>,
 }
 
 impl Backend {
@@ -54,7 +56,15 @@ impl Backend {
                 let _ = crate::remote::start(app2, host2).await;
             });
         }
+        #[cfg(feature = "native")]
+        let hub = {
+            let a = app.clone();
+            let offline = move || a.settings.lock().offline_mode;
+            Arc::new(crate::integrations::Hub::new(app.store.data_dir(), app.player.clone(), offline))
+        };
         let me = Self {
+            #[cfg(feature = "native")]
+            hub,
             app: AppS(app),
             host,
             bus,
@@ -155,6 +165,21 @@ impl Backend {
         self.haptics.status()
     }
 
+    #[cfg(feature = "native")]
+    pub fn integrations(&self) -> crate::Integrations {
+        self.hub.config()
+    }
+
+    #[cfg(feature = "native")]
+    pub fn set_integrations(&self, config: crate::Integrations) {
+        self.hub.apply(config);
+    }
+
+    #[cfg(feature = "native")]
+    pub fn integration_note(&self, kind: crate::Integration) -> Option<crate::IntegrationNote> {
+        self.hub.note(kind)
+    }
+
     /// Save the playback session; `geom` is the window (physical px).
     pub fn save_session(&self, geom: Option<crate::persist::WinGeom>) {
         crate::persist::save_app(&self.app.0, geom);
@@ -168,6 +193,8 @@ impl Backend {
     /// Quitting: save the session and flush listening stats.
     pub fn shutdown(&self, geom: Option<crate::persist::WinGeom>) {
         // Give the stop message a moment to leave before the process does.
+        #[cfg(feature = "native")]
+        self.hub.shutdown();
         #[cfg(feature = "native")]
         if self.haptics.stop() {
             std::thread::sleep(std::time::Duration::from_millis(150));

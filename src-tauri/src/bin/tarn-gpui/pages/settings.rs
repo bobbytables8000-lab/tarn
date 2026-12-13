@@ -3,6 +3,8 @@
 //! Scrobbling.svelte, PhoneRemote.svelte, ListenTogether.svelte and
 //! Shortcuts.svelte.
 
+mod integrations;
+
 use std::cell::RefCell;
 use std::collections::HashMap;
 use std::rc::Rc;
@@ -333,6 +335,7 @@ pub struct SetUi {
     pub picker: Option<u8>,
     pub mono: SharedString,
     pub scr_focus: [bool; 5],
+    pub intg: integrations::IntgUi,
     pub net: tarn_lib::netstats::Usage,
     pub listens: ListenSum,
     pub net_armed: bool,
@@ -462,6 +465,7 @@ impl SetUi {
             picker: None,
             mono: SharedString::from(crate::ui::FONT),
             scr_focus: [false; 5],
+            intg: integrations::IntgUi::new(cx),
             net: Default::default(),
             listens: ListenSum::default(),
             net_armed: false,
@@ -2529,6 +2533,7 @@ impl Tarn {
         ));
         v.extend(self.phone_remote_rows(t, cx));
         v.extend(self.jam_rows(t, cx));
+        v.extend(self.integration_rows(t, cx));
         v
     }
 

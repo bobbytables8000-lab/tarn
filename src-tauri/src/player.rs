@@ -1227,6 +1227,12 @@ impl Player {
         eprintln!("track-end {id} (complete)");
         true
     }
+    /// Sound is coming out (not paused, loading or buffering).
+    #[cfg(feature = "native")]
+    pub fn is_playing(&self) -> bool {
+        self.phase.load(Ordering::Relaxed) == 1
+    }
+
     pub fn volume(&self) -> f32 {
         self.state.lock().volume
     }
