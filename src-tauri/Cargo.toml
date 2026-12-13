@@ -98,6 +98,8 @@ gtk = { version = "0.18", optional = true }
 
 [target.'cfg(target_os = "macos")'.dependencies]
 keyring = { version = "3", default-features = false, features = ["apple-native"] }
+# Whisper lyrics on the Mac's GPU.
+whisper-rs = { version = "0.16", optional = true, features = ["metal"] }
 # Dock right-click menu (Play / Prev / Next / Like) via muda's NSMenu + setDockMenu.
 muda = { version = "0.20", default-features = false }
 objc2 = "0.6"

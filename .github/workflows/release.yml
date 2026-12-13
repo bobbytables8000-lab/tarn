@@ -137,6 +137,9 @@ jobs:
         uses: Swatinem/rust-cache@6323deb102c322ba6fcbdcafc7e3dddab59af2b6 # v2.9.2
         with:
           workspaces: src-tauri -> target
+          # Bump when .cargo/config.toml's GGML_* flags change: whisper-rs-sys
+          # does not rebuild on its own.
+          key: ggml-avx2
           shared-key: desktop-${{ matrix.platform_key }}
           cache-on-failure: true
 
@@ -295,6 +298,9 @@ jobs:
         uses: Swatinem/rust-cache@6323deb102c322ba6fcbdcafc7e3dddab59af2b6 # v2.9.2
         with:
           workspaces: src-tauri -> target
+          # Bump when .cargo/config.toml's GGML_* flags change: whisper-rs-sys
+          # does not rebuild on its own.
+          key: ggml-avx2
           shared-key: desktop-${{ matrix.platform_key }}
           cache-on-failure: true
 
@@ -476,6 +482,9 @@ jobs:
         uses: Swatinem/rust-cache@6323deb102c322ba6fcbdcafc7e3dddab59af2b6 # v2.9.2
         with:
           workspaces: src-tauri -> target
+          # Bump when .cargo/config.toml's GGML_* flags change: whisper-rs-sys
+          # does not rebuild on its own.
+          key: ggml-avx2
           shared-key: desktop-macos-${{ matrix.rust_target }}
           cache-on-failure: true
 

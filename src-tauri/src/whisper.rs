@@ -49,9 +49,24 @@ pub fn spec(id: &str) -> &'static ModelSpec {
     MODELS.iter().find(|m| m.id == id).unwrap_or(&MODELS[1])
 }
 
-/// True when this build can run Whisper.
+/// True when this build can run Whisper on this computer.
 pub fn available() -> bool {
-    cfg!(tarn_whisper)
+    cfg!(tarn_whisper) && cpu_ok()
+}
+
+/// ggml is built for AVX2 + FMA + F16C on x86 (.cargo/config.toml): an older
+/// processor would crash on the first instruction it doesn't know.
+fn cpu_ok() -> bool {
+    #[cfg(any(target_arch = "x86", target_arch = "x86_64"))]
+    {
+        std::arch::is_x86_feature_detected!("avx2")
+            && std::arch::is_x86_feature_detected!("fma")
+            && std::arch::is_x86_feature_detected!("f16c")
+    }
+    #[cfg(not(any(target_arch = "x86", target_arch = "x86_64")))]
+    {
+        true
+    }
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize, Default, PartialEq)]
@@ -312,12 +327,13 @@ async fn run(
     }
     rep.set("listen", 0., None);
     let (cancel2, rep2, model) = (cancel.clone(), rep.clone(), m.id);
+    let aligning = plain.is_some();
     let segs = tauri::async_runtime::spawn_blocking(move || -> Result<Vec<Seg>, String> {
         let pcm = decode_16k(bytes)?;
         if pcm.len() as f64 / 16000. > MAX_SECS {
             return Err("This is too long for Whisper lyrics".into());
         }
-        engine::transcribe(&path, model, &pcm, &cancel2, move |p| rep2.set("listen", p, None))
+        engine::transcribe(&path, model, &pcm, aligning, &cancel2, move |p| rep2.set("listen", p, None))
     })
     .await
     .map_err(|e| e.to_string())??;
@@ -942,7 +958,9 @@ mod engine {
         std::thread::available_parallelism().map(|n| n.get()).unwrap_or(4).saturating_sub(1).clamp(1, 8)
     }
 
-    pub fn transcribe(path: &Path, model: &str, pcm: &[f32], cancel: &Arc<AtomicBool>, progress: impl Fn(f32) + Send + 'static) -> Result<Vec<Seg>, String> {
+    /// `aligning`: the words are known already and only their times are
+    /// needed, so a single greedy pass does instead of a 5-way beam search.
+    pub fn transcribe(path: &Path, model: &str, pcm: &[f32], aligning: bool, cancel: &Arc<AtomicBool>, progress: impl Fn(f32) + Send + 'static) -> Result<Vec<Seg>, String> {
         whisper_rs::install_logging_hooks();
         let mut cp = WhisperContextParameters::default();
         cp.flash_attn(false);
@@ -978,7 +996,11 @@ mod engine {
             None
         };
 
-        let mut p = FullParams::new(SamplingStrategy::BeamSearch { beam_size: 5, patience: -1. });
+        let mut p = FullParams::new(if aligning {
+            SamplingStrategy::Greedy { best_of: 1 }
+        } else {
+            SamplingStrategy::BeamSearch { beam_size: 5, patience: -1. }
+        });
         p.set_n_threads(n as i32);
         p.set_language(Some(lang.unwrap_or("auto")));
         p.set_translate(false);
@@ -1041,7 +1063,7 @@ mod engine {
     use std::sync::atomic::AtomicBool;
     use std::sync::Arc;
 
-    pub fn transcribe(_: &Path, _: &str, _: &[f32], _: &Arc<AtomicBool>, _: impl Fn(f32) + Send + 'static) -> Result<Vec<Seg>, String> {
+    pub fn transcribe(_: &Path, _: &str, _: &[f32], _: bool, _: &Arc<AtomicBool>, _: impl Fn(f32) + Send + 'static) -> Result<Vec<Seg>, String> {
         Err("Whisper lyrics aren't available on this device".into())
     }
 }
