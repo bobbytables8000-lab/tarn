@@ -858,6 +858,7 @@ impl Tarn {
             .justify_center()
             .bg(rgba8(0, 0, 0, a))
             .occlude()
+            .child(crate::ui::overlay_mark("dialog"))
             .track_focus(&self.dlg.fh)
             .on_key_down(cx.listener(|this, e: &KeyDownEvent, _, cx| {
                 let k = &e.keystroke;
@@ -1242,6 +1243,8 @@ impl Tarn {
             let mut row = div()
                 .id(SharedString::from(format!("toast-{id}")))
                 .occlude()
+                .relative()
+                .child(crate::ui::overlay_mark("toast"))
                 .flex()
                 .items_center()
                 .gap(px(12.))

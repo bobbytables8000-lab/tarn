@@ -435,7 +435,8 @@ impl Tarn {
             .occlude()
             .on_mouse_down(MouseButton::Left, |_, _, cx| cx.stop_propagation())
             .on_mouse_down_out(cx.listener(|this, _, _, cx| this.close_popovers(cx)))
-            .child(body);
+            .child(body)
+            .child(ui::overlay_mark("popover"));
         Some(deferred(div().absolute().inset_0().child(pop)).with_priority(40).into_any_element())
     }
 

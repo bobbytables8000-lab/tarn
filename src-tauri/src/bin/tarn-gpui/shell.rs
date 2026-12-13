@@ -684,6 +684,7 @@ pub fn badge(text: &str, t: &Theme) -> gpui::Div {
 
 impl gpui::Render for Tarn {
     fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
+        crate::ui::overlays_frame_start(window);
         self.render_frame(window, cx)
     }
 }

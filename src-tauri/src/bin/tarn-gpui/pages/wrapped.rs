@@ -339,6 +339,7 @@ impl Tarn {
             .font_family(ui::FONT)
             .font_features(ui::features())
             .occlude()
+            .child(ui::overlay_mark("wrapped"))
             .on_mouse_down(MouseButton::Left, |_, _, cx| cx.stop_propagation())
             .on_scroll(|_, _, cx| cx.stop_propagation());
         let open_p = (self.wr.open_at.elapsed().as_secs_f32() * 1000. / 380.).min(1.);

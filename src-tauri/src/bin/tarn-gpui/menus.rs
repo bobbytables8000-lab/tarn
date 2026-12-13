@@ -119,9 +119,6 @@ impl Tarn {
         let top = (m.y.min(vh - h - 8.)).max(8.);
         let mut list = div()
             .id("ctx")
-            .absolute()
-            .left(px(left))
-            .top(px(top))
             .min_w(px(228.))
             .max_h(px(vh - 16.))
             .overflow_y_scroll()
@@ -212,7 +209,13 @@ impl Tarn {
                 }
             }
         }
-        Some(deferred(div().absolute().inset_0().child(list)).with_priority(50).into_any_element())
+        let panel = div()
+            .absolute()
+            .left(px(left))
+            .top(px(top))
+            .child(list)
+            .child(crate::ui::overlay_mark("ctx-menu"));
+        Some(deferred(div().absolute().inset_0().child(panel)).with_priority(50).into_any_element())
     }
 }
 
@@ -441,6 +444,7 @@ impl Tarn {
             .font_features(crate::ui::features())
             .text_color(t.text)
             .occlude()
+            .child(crate::ui::overlay_mark("acct-menu"))
             .on_mouse_down(MouseButton::Left, |_, _, cx| cx.stop_propagation())
             .on_mouse_down_out(cx.listener(|this, _, _, cx| {
                 this.acct_menu = None;

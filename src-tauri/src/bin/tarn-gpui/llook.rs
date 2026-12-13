@@ -140,9 +140,6 @@ impl Tarn {
         let body = self.ll_body(&t, window, cx);
         let pop = div()
             .id("ll-pop")
-            .absolute()
-            .bottom(px(bottom))
-            .right(px(r))
             .w(px(360f32.min(vw - 24.)))
             .max_h(px(max_h))
             .overflow_y_scroll()
@@ -162,6 +159,12 @@ impl Tarn {
             .on_mouse_down_out(cx.listener(|this, _, _, cx| this.ll_close(cx)))
             .on_scroll(|_, _, cx| cx.stop_propagation())
             .child(body);
+        let pop = div()
+            .absolute()
+            .bottom(px(bottom))
+            .right(px(r))
+            .child(pop)
+            .child(ui::overlay_mark("lyrics-look"));
         Some(deferred(div().absolute().inset_0().child(pop)).with_priority(40).into_any_element())
     }
 

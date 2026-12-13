@@ -1215,7 +1215,9 @@ impl Tarn {
         .absolute()
         .size_0();
         let geo = self.set.geo.clone();
-        let menu = menu.child(canvas(move |b, _, _| geo.borrow_mut().picker = Some(b), |_, _, _, _| {}).absolute().inset_0());
+        let menu = menu
+            .child(canvas(move |b, _, _| geo.borrow_mut().picker = Some(b), |_, _, _, _| {}).absolute().inset_0())
+            .child(ui::overlay_mark("settings-dropdown"));
         Some(deferred(div().absolute().inset_0().child(catcher).child(menu)).with_priority(20).into_any_element())
     }
 
@@ -1356,6 +1358,7 @@ impl Tarn {
             .shadow(vec![ui::shadow(0., 12., 32., crate::theme::black_a(t.shadow_a))])
             .on_mouse_down(MouseButton::Left, |_, _, cx| cx.stop_propagation())
             .child(canvas(move |b, _, _| geo2.borrow_mut().picker = Some(b), |_, _, _, _| {}).absolute().inset_0())
+            .child(ui::overlay_mark("settings-picker"))
             .child(div().mt(px(-10.)).child(body));
         Some(deferred(div().absolute().inset_0().child(catcher).child(boxed)).with_priority(20).into_any_element())
     }

@@ -526,6 +526,7 @@ impl Tarn {
                 .justify_center()
                 .bg(rgba8(0, 0, 0, 0.55))
                 .occlude()
+                .child(crate::ui::overlay_mark("update"))
                 .on_mouse_down(MouseButton::Left, cx.listener(|this, _, _, cx| this.upd_later(cx)))
                 .child(card)
                 .into_any_element(),

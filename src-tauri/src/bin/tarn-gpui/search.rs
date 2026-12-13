@@ -898,6 +898,7 @@ impl GlobalSearch {
         let mut drop = div()
             .id("gs-drop")
             .occlude()
+            .child(crate::ui::overlay_mark("search-drop"))
             .absolute()
             .left_0()
             .right_0()

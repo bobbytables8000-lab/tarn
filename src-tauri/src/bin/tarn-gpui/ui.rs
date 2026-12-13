@@ -498,22 +498,91 @@ pub const TIP_PAD_X: f32 = 8.;
 pub const TIP_PAD_Y: f32 = 4.;
 
 /// Native-looking tooltip for `title="…"`.
-pub struct Tip(SharedString);
+pub struct Tip {
+    text: SharedString,
+    /// Built for something under the menus and popovers, not inside one.
+    below_overlays: bool,
+}
 
 impl Render for Tip {
-    fn render(&mut self, _w: &mut gpui::Window, cx: &mut gpui::Context<Self>) -> impl IntoElement {
+    fn render(&mut self, w: &mut gpui::Window, cx: &mut gpui::Context<Self>) -> impl IntoElement {
+        // Once a tooltip is showing, GPUI keeps it while the pointer stays in
+        // its element's rectangle, even after a menu opened on top of it.
+        if self.below_overlays && overlay_at(w).is_some() {
+            return div();
+        }
         let t = theme(cx);
         // GPUI puts a tooltip 1px from the pointer's hotspot, under the cursor
         // arrow. The gap on top clears the arrow like a native tooltip; when the
         // tooltip flips above the pointer (near the bottom edge) the chip still
         // sits right above it.
-        div().pt(px(20.)).pl(px(2.)).child(tip_chip(self.0.clone(), &t))
+        div().pt(px(20.)).pl(px(2.)).child(tip_chip(self.text.clone(), &t))
     }
 }
 
 pub fn tooltip(text: impl Into<SharedString>) -> impl Fn(&mut gpui::Window, &mut App) -> gpui::AnyView + 'static {
     let text: SharedString = text.into();
-    move |_w, cx| cx.new(|_| Tip(text.clone())).into()
+    move |w, cx| {
+        // GPUI shows a tooltip 500ms after the pointer settles on its element.
+        // An overlay under the pointer that is younger than that opened after
+        // the hover began, so the element is beneath it.
+        let below_overlays = overlay_at(w).is_none_or(|age| age < Duration::from_millis(500));
+        cx.new(|_| Tip { text: text.clone(), below_overlays }).into()
+    }
+}
+
+#[derive(Default)]
+struct Overlays {
+    rects: Vec<(gpui::WindowId, &'static str, Bounds<Pixels>)>,
+    opened: std::collections::HashMap<&'static str, Instant>,
+}
+
+thread_local! {
+    static OVERLAYS: std::cell::RefCell<Overlays> = Default::default();
+}
+
+/// Call once per frame before the overlays are laid out. An overlay missing
+/// from the last frame counts as closed, so it is new again when it reopens.
+pub fn overlays_frame_start(window: &gpui::Window) {
+    let id = window.window_handle().window_id();
+    OVERLAYS.with(|o| {
+        let mut o = o.borrow_mut();
+        let live: std::collections::HashSet<&'static str> = o.rects.iter().map(|r| r.1).collect();
+        o.opened.retain(|k, _| live.contains(k));
+        o.rects.retain(|r| r.0 != id);
+    });
+}
+
+/// An invisible layer for a menu, dropdown or popover panel: tooltips of what
+/// lies under it stay hidden while the pointer is over it.
+pub fn overlay_mark(key: &'static str) -> gpui::Canvas<()> {
+    canvas(
+        move |b, window, _| {
+            let id = window.window_handle().window_id();
+            OVERLAYS.with(|o| {
+                let mut o = o.borrow_mut();
+                o.opened.entry(key).or_insert_with(Instant::now);
+                o.rects.push((id, key, b));
+            })
+        },
+        |_, _, _, _| {},
+    )
+    .absolute()
+    .inset_0()
+}
+
+/// How long the overlay under the pointer has been open, if there is one.
+fn overlay_at(window: &gpui::Window) -> Option<Duration> {
+    let id = window.window_handle().window_id();
+    let at = window.mouse_position();
+    OVERLAYS.with(|o| {
+        let o = o.borrow();
+        o.rects
+            .iter()
+            .filter(|r| r.0 == id && r.2.contains(&at))
+            .filter_map(|r| o.opened.get(r.1).map(|t| t.elapsed()))
+            .min()
+    })
 }
 
 /// Width of a tooltip chip for `text` (for centring it over something).
