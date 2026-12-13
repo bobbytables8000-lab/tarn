@@ -1,9 +1,10 @@
 //! Phone remote (desktop only): a tiny LAN-only HTTP server that serves one
 //! control page. The desktop shows a QR code with
 //! `http://<lan-ip>:<port>/#<token>`; every API call must carry that random
-//! token in the `X-Tarn-Token` header. The token is regenerated each time the
-//! server starts. Preference to keep it on is stored in settings and restored
-//! on launch. Connections from public (non-LAN) addresses are refused.
+//! token in the `X-Tarn-Token` header. The token is kept in the data folder, so
+//! the link survives restarts and apps like Islet stay connected; `new_link`
+//! replaces it. Preference to keep it on is stored in settings and restored on
+//! launch. Connections from public (non-LAN) addresses are refused.
 
 use std::net::{IpAddr, SocketAddr};
 use std::sync::Arc;
@@ -69,7 +70,7 @@ pub async fn start(app: Arc<crate::App>, handle: Host) -> RemoteInfo {
     let Some(ip) = lan_ip() else {
         return RemoteInfo { error: Some("No local network found".into()), ..Default::default() };
     };
-    let token = new_token();
+    let token = saved_token(app.store.data_dir());
     let url = format!("http://{}/#{token}", SocketAddr::new(ip, port));
     let qr_svg = match qr(&url) {
         Some(s) => s,
@@ -87,6 +88,33 @@ fn new_token() -> String {
     let mut b = [0u8; 24];
     rand::rngs::OsRng.fill_bytes(&mut b);
     hex::encode(b)
+}
+
+const TOKEN_FILE: &str = "remote-token";
+
+/// The saved token, or a new one written to the data folder (owner-only on Unix).
+fn saved_token(dir: &std::path::Path) -> String {
+    let path = dir.join(TOKEN_FILE);
+    if let Ok(t) = std::fs::read_to_string(&path) {
+        let t = t.trim();
+        if t.len() == 48 && t.bytes().all(|b| b.is_ascii_hexdigit()) {
+            return t.to_string();
+        }
+    }
+    let token = new_token();
+    let mut open = std::fs::OpenOptions::new();
+    open.write(true).create(true).truncate(true);
+    #[cfg(unix)]
+    std::os::unix::fs::OpenOptionsExt::mode(&mut open, 0o600);
+    if let Ok(mut f) = open.open(&path) {
+        let _ = std::io::Write::write_all(&mut f, token.as_bytes());
+    }
+    token
+}
+
+/// Drops the saved token; the next start makes a new link and the old one stops working.
+pub fn forget_token(dir: &std::path::Path) {
+    let _ = std::fs::remove_file(dir.join(TOKEN_FILE));
 }
 
 /// The address other devices on the LAN reach us at. Connecting a UDP
@@ -488,6 +516,18 @@ mod tests {
         for bad in ["8.8.8.8", "1.1.1.1", "2001:4860::8888", "::ffff:8.8.8.8", "172.32.0.1"] {
             assert!(!is_local_peer(bad.parse().unwrap()), "{bad}");
         }
+    }
+
+    #[test]
+    fn token_survives_and_resets() {
+        let dir = std::env::temp_dir().join(format!("tarn-remote-{}", std::process::id()));
+        std::fs::create_dir_all(&dir).unwrap();
+        let first = saved_token(&dir);
+        assert_eq!(first.len(), 48);
+        assert_eq!(saved_token(&dir), first);
+        forget_token(&dir);
+        assert_ne!(saved_token(&dir), first);
+        let _ = std::fs::remove_dir_all(&dir);
     }
 
     #[test]

@@ -187,7 +187,7 @@
             <b>{tr('Scan with your phone camera')}</b>
             <span class="rq-meta">{tr('Search songs, control playback, queue and lyrics. Same Wi-Fi only.')}</span>
             <button class="rq-url" type="button" onclick={copyUrl} title={tr('Copy link')}>{info.url}</button>
-            <span class="rq-meta">{copied ? tr('Copied') : tr('Anyone with this link on your network can control playback. Turning the remote off and on makes a new link.')}</span>
+            <span class="rq-meta">{copied ? tr('Copied') : tr('Anyone with this link on your network can control playback. The link stays the same when Tarn restarts.')}</span>
           </div>
         </div>
       {/if}

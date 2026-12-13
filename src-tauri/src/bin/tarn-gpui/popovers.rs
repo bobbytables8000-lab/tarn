@@ -257,6 +257,20 @@ impl Tarn {
         }
     }
 
+    /// Replaces the remote's link; the old one stops working.
+    pub(crate) fn remote_new_link(&mut self, cx: &mut Context<Self>) {
+        self.pop.remote_busy = true;
+        cx.notify();
+        self.call::<RemoteInfo>("remote_new_link", json!({}), cx, |this, r, cx| {
+            this.pop.remote_busy = false;
+            this.pop.remote = match r {
+                Ok(i) => i,
+                Err(e) => RemoteInfo { error: Some(e), ..Default::default() },
+            };
+            cx.notify();
+        });
+    }
+
     /// First click starts the remote and shows the QR; later clicks toggle.
     pub fn open_remote(&mut self, toggle: bool, cx: &mut Context<Self>) {
         if self.pop.remote_busy {
@@ -543,7 +557,7 @@ impl Tarn {
                                 if self.pop.remote_copied {
                                     tr("Copied")
                                 } else {
-                                    tr("Anyone with this link on your network can control playback. Turning the remote off and on makes a new link.")
+                                    tr("Anyone with this link on your network can control playback. The link stays the same when Tarn restarts.")
                                 },
                             )),
                     ),

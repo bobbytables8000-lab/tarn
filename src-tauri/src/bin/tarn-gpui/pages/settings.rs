@@ -2673,10 +2673,14 @@ impl Tarn {
                         .child(ui::txt(12., 16., 450., t.text_3).child(if copied {
                             tr("Copied")
                         } else {
-                            tr("Anyone with this link on your network can control playback. Turning the remote off and on makes a new link.")
+                            tr("Anyone with this link on your network can control playback. The link stays the same when Tarn restarts.")
                         })),
                 );
             v.push(It { text: format!("{} {url}", tr("Scan with your phone camera")), el, row: false });
+            let label = tr("Replace the link");
+            let meta = tr("The old link stops working, on your phone and in apps like Islet.");
+            let b = self.btn("remote-new-link", tr("New link"), false, t).on_click(cx.listener(|this, _, _, cx| this.remote_new_link(cx)));
+            v.push(It { text: format!("{label} {meta} {}", tr("New link")), el: self.row(false, lb(t, None, label, Some(meta)), b), row: true });
         }
         v
     }

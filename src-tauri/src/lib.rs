@@ -1703,6 +1703,17 @@ fn remote_status() -> remote::RemoteInfo {
     remote::info()
 }
 
+/// Phone remote: replace the link. The old one stops working right away.
+#[cfg(desktop)]
+#[tauri::command]
+async fn remote_new_link(app: AppS, handle: Host) -> Result<remote::RemoteInfo, String> {
+    remote::forget_token(app.store.data_dir());
+    if !remote::info().running {
+        return Ok(remote::info());
+    }
+    remote_start(app, handle).await
+}
+
 /// Listen together: host a session on this network, or on a self-hosted relay
 /// when `server` is given.
 #[cfg(desktop)]
@@ -3927,6 +3938,7 @@ pub fn run() {
             remote_start,
             remote_stop,
             remote_status,
+            remote_new_link,
             jam_host,
             jam_join,
             jam_leave,

@@ -27,6 +27,17 @@
     }
   }
 
+  async function newLink() {
+    busy = true;
+    try {
+      info = await api.remoteNewLink();
+    } catch (e) {
+      info = { ...info, error: String(e) };
+    } finally {
+      busy = false;
+    }
+  }
+
   async function copyUrl() {
     if (!info.url) return;
     try {
@@ -56,8 +67,14 @@
       <button class="pr-url" type="button" onclick={copyUrl} title={tr('Copy link')}>
         {info.url}
       </button>
-      <span class="t-meta">{copied ? tr('Copied') : tr('Anyone with this link on your network can control playback. Turning the remote off and on makes a new link.')}</span>
+      <span class="t-meta">{copied ? tr('Copied') : tr('Anyone with this link on your network can control playback. The link stays the same when Tarn restarts.')}</span>
     </div>
+  </div>
+  <div class="set-row">
+    <span class="lb">{tr('Replace the link')}
+      <span class="set-meta">{tr('The old link stops working, on your phone and in apps like Islet.')}</span>
+    </span>
+    <button class="btn" type="button" disabled={busy} onclick={newLink}>{tr('New link')}</button>
   </div>
 {/if}
 

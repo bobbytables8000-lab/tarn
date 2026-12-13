@@ -169,6 +169,7 @@ export const api = {
   /** Phone remote (desktop only): LAN web page with a one-time token. */
   remoteStart: () => invoke<RemoteInfo>('remote_start'),
   remoteStop: () => invoke<void>('remote_stop'),
+  remoteNewLink: () => invoke<RemoteInfo>('remote_new_link'),
   remoteStatus: () => invoke<RemoteInfo>('remote_status'),
   /** Listen together (desktop only, LAN). */
   jamHost: (server?: string, password?: string, name?: string) => invoke<JamInfo>('jam_host', { server: server || null, password: password || null, name: name || null }),
