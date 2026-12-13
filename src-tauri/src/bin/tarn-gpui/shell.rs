@@ -280,6 +280,10 @@ impl Tarn {
                     .on_click(cx.listener(|this, _, _, cx| this.go(View::Library, cx))),
             )
             .child(
+                self.nav_item("nav-smart", "SlidersHorizontalIcon", "Smart playlists", self.nav_on("smart"), compact, &t)
+                    .on_click(cx.listener(|this, _, _, cx| this.go(View::Smart, cx))),
+            )
+            .child(
                 self.nav_item("nav-dl", "Download04Icon", "Downloads", self.nav_on("downloads"), compact, &t)
                     .on_click(cx.listener(|this, _, _, cx| this.go(View::Downloads, cx)))
                     .when(dl_busy, |d| {
@@ -604,6 +608,7 @@ impl Tarn {
             .on_mouse_up(gpui::MouseButton::Navigate(gpui::NavigationDirection::Back), cx.listener(|this, _, _, cx| this.go_back(cx)))
             .on_mouse_up(gpui::MouseButton::Navigate(gpui::NavigationDirection::Forward), cx.listener(|this, _, _, cx| this.go_fwd(cx)))
             .relative()
+            .when_some(self.party_shake(cx), |d, (x, y)| d.left(px(x)).top(px(y)))
             .size_full()
             .flex()
             .flex_col()

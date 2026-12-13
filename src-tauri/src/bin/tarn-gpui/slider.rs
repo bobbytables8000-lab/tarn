@@ -33,6 +33,8 @@ pub struct Slider {
     pub max: f32,
     pub buffered: f32,
     pub wave: Option<Vec<f32>>,
+    /// A-B loop points, in the bar's units.
+    pub marks: (Option<f32>, Option<f32>),
     pub disabled: bool,
     pub live: bool,
     pub wheel: bool,
@@ -75,6 +77,7 @@ impl Slider {
             max: 1.,
             buffered: 0.,
             wave: None,
+            marks: (None, None),
             disabled: false,
             live: false,
             wheel: false,
@@ -404,6 +407,24 @@ impl Render for Slider {
             root = root.cursor_pointer();
         } else {
             root = root.opacity(0.45);
+        }
+        if self.max > 0. && self.max.is_finite() {
+            let at = |v: f32| (v / self.max).clamp(0., 1.);
+            let (mh, my) = if has_wave { (h, 0.) } else if look == SliderLook::Seek { (8., 0.) } else { (10., (h - 10.) / 2.) };
+            if let (Some(a), Some(b)) = self.marks {
+                root = root.child(
+                    div()
+                        .absolute()
+                        .left(gpui::relative(at(a)))
+                        .w(gpui::relative(at(b) - at(a)))
+                        .top(px(my))
+                        .h(px(mh))
+                        .bg(rgba8(ar, ag, ab, 0.25)),
+                );
+            }
+            for v in [self.marks.0, self.marks.1].into_iter().flatten() {
+                root = root.child(div().absolute().left(gpui::relative(at(v))).ml(px(-1.)).w(px(2.)).top(px(my)).h(px(mh)).bg(t.text));
+            }
         }
         // Thumb.
         if active && !disabled {

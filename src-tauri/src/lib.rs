@@ -1954,6 +1954,12 @@ fn set_volume(app: AppS, volume: f32) {
 }
 
 #[tauri::command]
+fn ab_loop(app: AppS, handle: Host) {
+    app.player.cycle_ab_loop();
+    let _ = handle.emit("player", app.player.snapshot());
+}
+
+#[tauri::command]
 fn get_state(app: AppS) -> PlayerState {
     app.player.snapshot()
 }
@@ -3410,6 +3416,7 @@ fn emit_loop(handle: Host, app: Arc<App>) {
                     eprintln!("session persist (rotated cookies): {e}");
                 }
             }
+            app.player.ab_tick();
             maybe_blend(&app);
             ensure_autoplay_buffer(&app);
             if let Some((track, queue, index, pos, play)) = app.player.take_recover() {
@@ -3886,6 +3893,7 @@ pub fn run() {
             toggle,
             seek,
             set_volume,
+            ab_loop,
             get_state,
             set_shuffle,
             set_repeat,

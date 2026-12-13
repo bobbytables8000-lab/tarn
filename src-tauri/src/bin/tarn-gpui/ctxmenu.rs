@@ -476,6 +476,14 @@ impl Tarn {
             let id = t.id.clone();
             out.push(MenuEntry::new(tr("Start radio"), move |this, _, cx| this.start_radio(Some(id.clone()), cx)).icon("Radio02Icon"));
         }
+        if self.player.track.as_ref().is_some_and(|p| p.id == t.id) {
+            let label = match (self.player.loop_a, self.player.loop_b) {
+                (None, _) => tr("Set loop start (A)"),
+                (Some(_), None) => tr("Set loop end (B)"),
+                _ => tr("Stop looping"),
+            };
+            out.push(MenuEntry::new(label, |this, _, cx| this.cycle_ab(cx)).icon("RepeatOne01Icon"));
+        }
         if self.jam.as_ref().is_some_and(|j| j.mode == "joined") {
             let t1 = t.clone();
             out.push(

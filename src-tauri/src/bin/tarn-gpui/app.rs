@@ -67,6 +67,8 @@ pub enum View {
     Downloads,
     #[serde(rename = "stats")]
     Stats,
+    #[serde(rename = "smart")]
+    Smart,
 }
 
 impl View {
@@ -86,6 +88,7 @@ impl View {
             View::History => "history",
             View::Downloads => "downloads",
             View::Stats => "stats",
+            View::Smart => "smart",
         }
     }
     fn online_only(&self) -> bool {
@@ -520,6 +523,8 @@ pub struct Tarn {
     /// Downloads / History `.lib-filter` bar.
     pub page_filter: Option<Entity<crate::widgets::FilterBar>>,
     pub stats: crate::pages::stats::StatsState,
+    pub smart: crate::pages::smart::SmartState,
+    pub party: crate::party::PartyState,
     pub wr: crate::pages::wrapped::WrappedState,
     pub tables: std::collections::HashMap<String, crate::pages::tracktable::TableState>,
     pub win_h: f32,
@@ -625,6 +630,8 @@ impl Tarn {
             lib_filter: None,
             page_filter: None,
             stats: Default::default(),
+            smart: Default::default(),
+            party: Default::default(),
             wr: Default::default(),
             tables: Default::default(),
             win_h: 820.,
@@ -684,6 +691,7 @@ impl Tarn {
         me._events = Some(me.listen_events(cx));
         me.start_popovers(cx);
         me.boot(cx);
+        me.watch_party_code(cx);
         me.start_update_check(cx);
         me
     }
@@ -815,12 +823,13 @@ impl Tarn {
             }
             _ => theme::Mode::Dark,
         };
-        let accent = self
-            .settings
-            .accent_color
-            .as_deref()
-            .and_then(theme::parse_hex)
-            .or(self.player.accent);
+        let accent = self.party_accent().or_else(|| {
+            self.settings
+                .accent_color
+                .as_deref()
+                .and_then(theme::parse_hex)
+                .or(self.player.accent)
+        });
         let t = Theme::new(mode, accent, self.settings.transparency, self.settings.floating_ui);
         cx.set_global(t);
     }
@@ -1298,6 +1307,7 @@ impl Tarn {
             View::History => self.load_history(cx),
             View::Downloads => self.load_downloads(cx),
             View::Stats => self.open_stats(cx),
+            View::Smart => self.open_smart(cx),
             _ => {}
         }
     }

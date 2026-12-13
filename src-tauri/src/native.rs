@@ -107,6 +107,27 @@ impl Backend {
         crate::mpris::dispatch(&self.app.0, ev);
     }
 
+    /// A transport flag from the command line (`tarn --next`).
+    pub fn control(&self, flag: &str) {
+        use souvlaki::MediaControlEvent as E;
+        match flag {
+            // Straight to the player: the media-key path reads a quick repeat
+            // of Play or Pause as a toggle.
+            // `--play <id>` is the jump list's, hence `--resume`.
+            "--resume" => self.app.player.resume(),
+            "--pause" => self.app.player.pause(),
+            "--play-pause" => self.app.player.toggle(),
+            "--next" => crate::mpris::dispatch(&self.app.0, E::Next),
+            "--prev" => crate::mpris::dispatch(&self.app.0, E::Previous),
+            _ => {}
+        }
+    }
+
+    /// Scale the output without changing the saved volume.
+    pub fn set_trim(&self, mult: f32) {
+        self.app.player.set_trim(mult);
+    }
+
     /// Save the playback session; `geom` is the window (physical px).
     pub fn save_session(&self, geom: Option<crate::persist::WinGeom>) {
         crate::persist::save_app(&self.app.0, geom);

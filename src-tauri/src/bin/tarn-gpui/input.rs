@@ -208,6 +208,11 @@ impl TextInput {
         self.move_to(i, window, cx);
     }
 
+    /// Let Tab move into this field.
+    pub fn tab_stop(&mut self) {
+        self.focus_handle = self.focus_handle.clone().tab_stop(true);
+    }
+
     pub fn value(&self) -> &str {
         &self.content
     }

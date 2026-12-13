@@ -21,6 +21,7 @@ mod i18n;
 mod input;
 mod keys;
 mod panel;
+mod party;
 mod menus;
 mod mini;
 mod np;
@@ -36,6 +37,7 @@ mod scrobble;
 mod search;
 mod shell;
 mod slider;
+mod smart;
 mod store;
 mod theme;
 mod ui;
@@ -143,6 +145,9 @@ fn main() {
     if std::env::args().nth(1).as_deref() == Some("--refresh-helper") {
         tarn_lib::refresh_helper();
         return;
+    }
+    if let Some(code) = desktop::run_cli() {
+        std::process::exit(code);
     }
     env_logger::init();
     // Closest match to WebKit's grayscale text weight.

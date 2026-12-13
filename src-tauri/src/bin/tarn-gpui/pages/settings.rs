@@ -65,7 +65,7 @@ const LANGS: [(&str, &str); 10] = [
 ];
 const REGIONS: [&str; 17] = ["US", "RO", "GB", "DE", "FR", "ES", "IT", "CA", "AU", "BR", "JP", "KR", "IN", "MX", "NL", "SE", "PL"];
 const CACHE_UNITS: [(&str, u64); 5] = [("MB", 1), ("GB", 1024), ("TB", 1024 * 1024), ("PB", 1024 * 1024 * 1024), ("EB", 1024 * 1024 * 1024 * 1024)];
-const ACTION_LABELS: [(&str, &str); 10] = [
+const ACTION_LABELS: [(&str, &str); 11] = [
     ("play_pause", "Play / pause"),
     ("next", "Next track"),
     ("prev", "Previous track"),
@@ -75,6 +75,7 @@ const ACTION_LABELS: [(&str, &str); 10] = [
     ("volume_down", "Volume down"),
     ("like", "Like current track"),
     ("search", "Search"),
+    ("ab_loop", "Loop a section (A-B)"),
     ("show_window", "Show / hide Tarn"),
 ];
 const GLOBAL_ACTIONS: [&str; 9] = ["play_pause", "next", "prev", "seek_forward", "seek_back", "volume_up", "volume_down", "like", "show_window"];

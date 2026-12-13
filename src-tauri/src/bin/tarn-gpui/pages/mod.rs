@@ -7,6 +7,7 @@ pub mod home;
 pub mod library;
 pub mod shelf;
 pub mod skeleton;
+pub mod smart;
 pub mod stats;
 pub mod wrapped;
 pub mod search_page;
@@ -59,6 +60,7 @@ impl Tarn {
             View::Downloads => self.render_downloads(cx),
             View::History => self.render_history(cx),
             View::Stats => self.render_stats(cx),
+            View::Smart => self.render_smart(window, cx),
             View::Artist { .. } => self.render_artist(cx),
             View::Album { .. } | View::Playlist { .. } => self.render_collection(cx),
             View::Settings => self.render_settings(window, cx),

@@ -1328,7 +1328,9 @@ impl Tarn {
         let has_track = p.track.is_some();
         let (pos, dur, buf, vol) = (p.position as f32, p.duration as f32, p.buffered as f32, p.volume);
         let wave = if self.settings.seek_waveform { self.wave.clone() } else { None };
+        let marks = self.ab_marks();
         self.np.seek.update(cx, |s, _| {
+            s.marks = marks;
             s.value = pos;
             s.max = dur.max(0.);
             s.buffered = buf;

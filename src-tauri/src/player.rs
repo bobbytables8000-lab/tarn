@@ -63,6 +63,17 @@ pub enum PlayStyle {
     Gapless,
 }
 
+/// Shortest A-B loop worth repeating.
+const AB_MIN_S: f64 = 1.0;
+/// B stays this far from the end so the track can't finish before the jump back.
+const AB_END_GAP_S: f64 = 0.6;
+
+struct AbLoop {
+    id: String,
+    a: f64,
+    b: Option<f64>,
+}
+
 #[derive(Clone)]
 pub struct Player {
     tx: std::sync::mpsc::Sender<Cmd>,
@@ -132,6 +143,7 @@ pub struct Player {
     xfade_from: Arc<Mutex<Option<Track>>>,
     /// Last manual Next/Prev/pick time — rapid skips skip the long fade.
     last_manual: Arc<Mutex<Option<Instant>>>,
+    ab: Arc<Mutex<Option<AbLoop>>>,
 }
 
 impl Player {
@@ -263,6 +275,7 @@ impl Player {
             xf_milli,
             xfade_from,
             last_manual,
+            ab: Arc::new(Mutex::new(None)),
         }
     }
 
@@ -353,7 +366,53 @@ impl Player {
             s.xfade = None;
             s.xfade_from = None;
         }
+        let mut ab = self.ab.lock();
+        if ab.as_ref().is_some_and(|l| s.track.as_ref().map(|t| &t.id) != Some(&l.id)) {
+            *ab = None;
+        }
+        s.loop_a = ab.as_ref().map(|l| l.a);
+        s.loop_b = ab.as_ref().and_then(|l| l.b);
         s
+    }
+
+    /// One press marks A, the next marks B and starts looping, the third clears.
+    pub fn cycle_ab_loop(&self) {
+        let s = self.snapshot();
+        // A blend already under way would leave the track regardless.
+        if s.loading || self.xfade_active() || self.blending.load(Ordering::Relaxed) {
+            return;
+        }
+        let Some(id) = s.track.map(|t| t.id) else { return };
+        let mut ab = self.ab.lock();
+        *ab = match ab.take() {
+            None => Some(AbLoop { id, a: s.position, b: None }),
+            Some(l) if l.b.is_none() => {
+                let end = if s.duration > 0.0 { s.duration - AB_END_GAP_S } else { f64::MAX };
+                let b = s.position.min(end);
+                if b - l.a >= AB_MIN_S {
+                    Some(AbLoop { b: Some(b), ..l })
+                } else {
+                    Some(AbLoop { a: s.position, ..l })
+                }
+            }
+            Some(_) => None,
+        };
+    }
+
+    /// Jump back to A once playback reaches B. True when it jumped.
+    pub fn ab_tick(&self) -> bool {
+        // Seeking would cancel a blend that is already running.
+        if self.phase.load(Ordering::Relaxed) != 1 || self.blending.load(Ordering::Relaxed) {
+            return false;
+        }
+        let s = self.snapshot();
+        match (s.loop_a, s.loop_b) {
+            (Some(a), Some(b)) if s.position >= b => {
+                self.seek(a);
+                true
+            }
+            _ => false,
+        }
     }
 
     /// True while a shaped crossfade is reporting UI progress (or arming).
@@ -388,6 +447,12 @@ impl Player {
         self.quiet_ms.store(0, Ordering::Relaxed);
         self.phase
             .store(if loading { 3 } else { 2 }, Ordering::Relaxed);
+        {
+            let mut ab = self.ab.lock();
+            if ab.as_ref().is_some_and(|l| l.id != track.id) {
+                *ab = None;
+            }
+        }
         self.want_play.store(false, Ordering::Relaxed);
         let mut track = track;
         track.ensure_cover();
@@ -421,6 +486,7 @@ impl Player {
     /// Returns the (possibly shuffle-remapped) queue index for `queue_adopt`.
     pub fn begin_manual_blend(&self, queue: Vec<Track>, index: usize) -> usize {
         self.play_gen.fetch_add(1, Ordering::SeqCst);
+        *self.ab.lock() = None;
         *self.pending_adopt.lock() = None;
         // Keep pending_rating: start_playback stashes the next heart before this.
         self.ended.store(false, Ordering::Relaxed);
@@ -785,7 +851,7 @@ impl Player {
             return None;
         }
         let s = self.snapshot();
-        if !s.playing || s.duration <= 1.0 {
+        if !s.playing || s.duration <= 1.0 || s.loop_b.is_some() {
             return None;
         }
         let (track, index) = match self.next_choice(false) {
@@ -1026,6 +1092,13 @@ impl Player {
         let secs = secs.max(0.0);
         let dur = self.state.lock().duration;
         let secs = if dur > 0.0 { secs.min(dur) } else { secs };
+        {
+            // Seeking past B is how you leave the loop.
+            let mut ab = self.ab.lock();
+            if ab.as_ref().and_then(|l| l.b).is_some_and(|b| secs > b + 0.25) {
+                *ab = None;
+            }
+        }
         self.samples.store(0, Ordering::Relaxed);
         self.state.lock().position = secs;
         let _ = self.tx.send(Cmd::Seek(secs));
@@ -1033,6 +1106,12 @@ impl Player {
     pub fn set_volume(&self, v: f32) {
         let v = (v.clamp(0.0, 1.0) * 100.0).round() / 100.0;
         self.state.lock().volume = v;
+        let _ = self.tx.send(Cmd::Volume(v));
+    }
+
+    /// Scale the output without touching the saved volume (party mode).
+    pub fn set_trim(&self, mult: f32) {
+        let v = (self.state.lock().volume * mult).clamp(0.0, 1.0);
         let _ = self.tx.send(Cmd::Volume(v));
     }
 
@@ -2274,6 +2353,37 @@ mod crossfade_tests {
             // blend_adopted already cleared by take_ended
         }
         order
+    }
+
+    #[test]
+    fn ab_loop_marks_wraps_and_blocks_the_blend() {
+        let p = Player::start();
+        arm(&p, queue(2), 0, 10.0, 100.0);
+        p.cycle_ab_loop();
+        assert_eq!((p.snapshot().loop_a, p.snapshot().loop_b), (Some(10.0), None));
+        arm(&p, queue(2), 0, 99.9, 100.0);
+        p.cycle_ab_loop();
+        assert_eq!(p.snapshot().loop_b, Some(100.0 - AB_END_GAP_S));
+        assert!(p.blend_due().is_none());
+        assert!(p.ab_tick());
+        assert_eq!(p.snapshot().loop_a, Some(10.0));
+        p.cycle_ab_loop();
+        assert_eq!(p.snapshot().loop_a, None);
+    }
+
+    #[test]
+    fn ab_loop_ends_on_track_change_and_on_seeking_past_b() {
+        let p = Player::start();
+        arm(&p, queue(2), 0, 10.0, 100.0);
+        p.cycle_ab_loop();
+        arm(&p, queue(2), 0, 20.0, 100.0);
+        p.cycle_ab_loop();
+        p.seek(50.0);
+        assert_eq!(p.snapshot().loop_a, None);
+        arm(&p, queue(2), 0, 10.0, 100.0);
+        p.cycle_ab_loop();
+        arm(&p, queue(2), 1, 0.0, 100.0);
+        assert_eq!(p.snapshot().loop_a, None);
     }
 
     #[test]

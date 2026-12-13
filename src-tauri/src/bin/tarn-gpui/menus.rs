@@ -75,6 +75,9 @@ impl Tarn {
         if let Some(m) = self.render_wrapped(window, cx) {
             out.push(m);
         }
+        if let Some(p) = self.render_party(window, cx) {
+            out.push(p);
+        }
         out
     }
 

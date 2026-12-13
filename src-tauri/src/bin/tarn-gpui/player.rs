@@ -359,6 +359,16 @@ impl Tarn {
         self.set_volume_precise(v, cx);
     }
 
+    /// Mark A, then B, then clear.
+    pub fn cycle_ab(&mut self, cx: &mut Context<Self>) {
+        self.send("ab_loop", json!({}), cx);
+    }
+
+    /// Seek-bar marks of the current A-B loop.
+    pub fn ab_marks(&self) -> (Option<f32>, Option<f32>) {
+        (self.player.loop_a.map(|v| v as f32), self.player.loop_b.map(|v| v as f32))
+    }
+
     // ---- render ----------------------------------------------------------------
 
     pub fn render_player(&mut self, window: &mut Window, cx: &mut Context<Self>) -> AnyElement {
@@ -380,7 +390,9 @@ impl Tarn {
         let (pos, dur, buf, vol) = (p.position as f32, p.duration as f32, p.buffered as f32, p.volume);
         let wave = if self.settings.seek_waveform { self.wave.clone() } else { None };
         let has_wave = wave.as_ref().map(|w| !w.is_empty()).unwrap_or(false);
+        let marks = self.ab_marks();
         self.pui.seek.update(cx, |s, _| {
+            s.marks = marks;
             s.value = pos;
             s.max = dur.max(0.);
             s.buffered = buf;
@@ -400,7 +412,36 @@ impl Tarn {
             .when(float, |d| d.px(px(7.)))
             .child(self.pui.seek.clone());
         let speed = self.settings.speed;
-        if (speed - 1.).abs() > 1e-9 || self.settings.reverb > 0. {
+        let fx_on = (speed - 1.).abs() > 1e-9 || self.settings.reverb > 0.;
+        if let Some(a) = self.player.loop_a {
+            let (label, tip) = match self.player.loop_b {
+                Some(b) => (format!("A-B {}–{}", fmt_time(a as f32), fmt_time(b as f32)), tr("Stop looping")),
+                None => (format!("A {}", fmt_time(a as f32)), tr("Set loop end (B)")),
+            };
+            let tc = t.text;
+            seek = seek.child(
+                div()
+                    .id("ab-chip")
+                    .absolute()
+                    .right(px(if fx_on { 84. } else { 10. }))
+                    .top(px(14.))
+                    .px(px(7.))
+                    .py(px(1.))
+                    .border_1()
+                    .border_color(t.accent)
+                    .rounded_full()
+                    .bg(t.bg_player)
+                    .text_color(t.text_2)
+                    .text_size(px(10.5))
+                    .line_height(px(14.))
+                    .cursor_pointer()
+                    .hover(move |s| s.text_color(tc))
+                    .tooltip(ui::tooltip(tip))
+                    .on_click(cx.listener(|this, _, _, cx| this.cycle_ab(cx)))
+                    .child(SharedString::from(label)),
+            );
+        }
+        if fx_on {
             let fx = self.fx_preset();
             let label: SharedString = match fx {
                 "slowed" => "slowed".into(),

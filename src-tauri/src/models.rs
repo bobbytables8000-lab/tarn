@@ -717,6 +717,11 @@ pub struct PlayerState {
     /// Outgoing track during a crossfade — UI morphs cover/title off this.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub xfade_from: Option<Track>,
+    /// A-B loop marks of the current track, in seconds.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub loop_a: Option<f64>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub loop_b: Option<f64>,
 }
 
 impl Default for PlayerState {
@@ -742,6 +747,8 @@ impl Default for PlayerState {
             queue_same: false,
             xfade: None,
             xfade_from: None,
+            loop_a: None,
+            loop_b: None,
         }
     }
 }

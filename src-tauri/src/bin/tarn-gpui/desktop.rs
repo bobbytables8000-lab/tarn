@@ -472,25 +472,60 @@ fn instance_file() -> PathBuf {
 /// to the running app, which comes to the front, and exits. Returns true
 /// when this process should go on.
 pub fn claim_single_instance() -> bool {
-    if std::env::var_os("TARN_FIXTURES").is_some() {
-        return true;
+    std::env::var_os("TARN_FIXTURES").is_some() || !hand_over()
+}
+
+/// Flags that drive the running app and leave its window where it is.
+const CONTROLS: [(&str, &str); 5] = [
+    ("--play-pause", "Toggle playback"),
+    ("--resume", "Resume"),
+    ("--pause", "Pause"),
+    ("--next", "Next track"),
+    ("--prev", "Previous track"),
+];
+
+fn is_control(arg: &str) -> bool {
+    CONTROLS.iter().any(|(f, _)| *f == arg)
+}
+
+/// `--help` and the transport flags. `Some(exit code)` when this process is done.
+pub fn run_cli() -> Option<i32> {
+    let args: Vec<String> = std::env::args().skip(1).collect();
+    if args.iter().any(|a| a == "--help" || a == "-h") {
+        println!("Usage: tarn [OPTION]\n\nWith no option, open Tarn. These control a running Tarn:");
+        for (flag, what) in CONTROLS {
+            println!("  {flag:<14}{what}");
+        }
+        return Some(0);
     }
-    let Ok(raw) = std::fs::read_to_string(instance_file()) else { return true };
-    let Some((port, token)) = raw.trim().split_once(' ') else { return true };
-    let Ok(port) = port.parse::<u16>() else { return true };
+    if !args.iter().any(|a| is_control(a)) {
+        return None;
+    }
+    if hand_over() {
+        Some(0)
+    } else {
+        eprintln!("Tarn isn't running.");
+        Some(1)
+    }
+}
+
+/// Send this command line to the running app. False if there isn't one.
+fn hand_over() -> bool {
+    let Ok(raw) = std::fs::read_to_string(instance_file()) else { return false };
+    let Some((port, token)) = raw.trim().split_once(' ') else { return false };
+    let Ok(port) = port.parse::<u16>() else { return false };
     let Ok(mut s) = TcpStream::connect_timeout(&([127, 0, 0, 1], port).into(), Duration::from_millis(400)) else {
-        return true;
+        return false;
     };
     let hello = Hello { token: token.to_string(), args: std::env::args().skip(1).collect() };
-    let Ok(mut line) = serde_json::to_string(&hello) else { return true };
+    let Ok(mut line) = serde_json::to_string(&hello) else { return false };
     line.push('\n');
     if s.write_all(line.as_bytes()).is_err() {
-        return true;
+        return false;
     }
     let _ = s.set_read_timeout(Some(Duration::from_secs(2)));
     let mut ack = String::new();
-    let handed = BufReader::new(&s).read_line(&mut ack).is_ok() && ack.trim() == "ok";
-    !handed
+    BufReader::new(&s).read_line(&mut ack).is_ok() && ack.trim() == "ok"
 }
 
 fn start_single_instance(cx: &mut App) {
@@ -537,8 +572,15 @@ fn start_single_instance(cx: &mut App) {
         use futures::StreamExt;
         while let Some(args) = rx.next().await {
             cx.update(|cx| {
+                let be = cx.global::<Bridge>().be.clone();
+                if args.iter().any(|a| is_control(a)) {
+                    if let Some(be) = be {
+                        args.iter().for_each(|a| be.control(a));
+                    }
+                    return;
+                }
                 show_main(cx);
-                if let Some(be) = cx.global::<Bridge>().be.clone() {
+                if let Some(be) = be {
                     be.open_args(&args, true);
                 }
             });

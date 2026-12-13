@@ -7,7 +7,7 @@ use gpui::{Context, KeyDownEvent, Keystroke, Window};
 use crate::app::{Tarn, View};
 
 /// `APP_DEFAULTS`.
-pub const APP_DEFAULTS: [(&str, &str); 9] = [
+pub const APP_DEFAULTS: [(&str, &str); 10] = [
     ("play_pause", "Space"),
     ("next", "Ctrl+ArrowRight"),
     ("prev", "Ctrl+ArrowLeft"),
@@ -17,6 +17,7 @@ pub const APP_DEFAULTS: [(&str, &str); 9] = [
     ("volume_down", ""),
     ("like", ""),
     ("search", "/"),
+    ("ab_loop", "B"),
 ];
 
 /// `KeyboardEvent.key` for a GPUI keystroke.
@@ -135,6 +136,22 @@ impl Tarn {
                 return;
             }
         }
+        // Smart playlists is keyboard-operable: Tab walks its controls, and a
+        // focused one keeps Space and Enter.
+        if self.view == View::Smart && self.dialog.is_none() {
+            if k.key == "tab" {
+                if m.shift {
+                    window.focus_prev(cx);
+                } else {
+                    window.focus_next(cx);
+                }
+                cx.stop_propagation();
+                return;
+            }
+            if matches!(k.key.as_str(), "space" | "enter") && window.focused(cx).is_some_and(|f| f != self.focus) {
+                return;
+            }
+        }
         if typing || self.dialog.is_some() {
             return;
         }
@@ -159,6 +176,7 @@ impl Tarn {
                 self.set_volume_precise(v, cx);
             }
             Some("like") => self.toggle_like(cx),
+            Some("ab_loop") => self.cycle_ab(cx),
             _ => match k.key.as_str() {
                 "f11" => window.toggle_fullscreen(),
                 "escape" => {
