@@ -2463,7 +2463,21 @@ async fn get_library(app: AppS) -> Result<Library, String> {
         }
     };
     drop(slot);
-    save_library_cache(&app, &lib);
+    if lib.playlists.is_empty() {
+        // An empty list here is far more often a failed request than an
+        // account without playlists: keep the last known ones on disk.
+        let mut keep = lib.clone();
+        if let Some(prev) = std::fs::read(library_cache_path(&app))
+            .ok()
+            .and_then(|b| serde_json::from_slice::<Library>(&b).ok())
+            .filter(|p| p.account.as_ref().map(|a| &a.name) == lib.account.as_ref().map(|a| &a.name))
+        {
+            keep.playlists = prev.playlists;
+        }
+        save_library_cache(&app, &keep);
+    } else {
+        save_library_cache(&app, &lib);
+    }
     app.remember_liked_tracks(lib.liked.clone());
     if let Some(id) = app.player.snapshot().track.as_ref().map(|t| t.id.clone()) {
         app.apply_known_rating(&id);

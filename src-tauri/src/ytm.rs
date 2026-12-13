@@ -39,6 +39,8 @@ pub struct Ytm {
     /// Set when rotated cookies were merged but not yet written to the store.
     cookie_dirty: std::sync::atomic::AtomicBool,
     page_id: Mutex<Option<String>>,
+    /// account() ran for the current cookie, so page_id is settled.
+    account_known: std::sync::atomic::AtomicBool,
     cookies_file: PathBuf,
     streams: Mutex<std::collections::HashMap<String, CachedStream>>,
     bodies: Mutex<std::collections::HashMap<String, std::sync::Arc<crate::decode::GrowingBody>>>,
@@ -82,6 +84,7 @@ impl Ytm {
             cookie: Mutex::new(None),
             cookie_dirty: std::sync::atomic::AtomicBool::new(false),
             page_id: Mutex::new(None),
+            account_known: std::sync::atomic::AtomicBool::new(false),
             cookies_file,
             streams: Mutex::new(std::collections::HashMap::new()),
             bodies: Mutex::new(std::collections::HashMap::new()),
@@ -188,6 +191,7 @@ impl Ytm {
                 // Tighten rustypipe cache files if they appeared.
                 tighten_cache(&cache_dir());
                 *self.cookie.lock().unwrap() = Some(h.clone());
+                self.account_known.store(false, std::sync::atomic::Ordering::SeqCst);
                 self.players.set_account_cookie(Some(h.clone()));
             }
             _ => {
@@ -195,6 +199,7 @@ impl Ytm {
                 auth::remove_file_quiet(&self.cookies_file);
                 *self.cookie.lock().unwrap() = None;
                 *self.page_id.lock().unwrap() = None;
+                self.account_known.store(false, std::sync::atomic::Ordering::SeqCst);
                 self.players.set_account_cookie(None);
             }
         }
@@ -1356,6 +1361,7 @@ impl Ytm {
                 crate::auth::health::account_ok();
             }
             *self.page_id.lock().unwrap() = a.page_id.clone();
+            self.account_known.store(true, std::sync::atomic::Ordering::SeqCst);
             crate::diag::log(format!(
                 "account: name={} handle={} page_id={}",
                 a.name,
@@ -1369,6 +1375,17 @@ impl Ytm {
             }
         }
         Ok(acc)
+    }
+
+    /// The account, fetched alongside other requests when page_id is already
+    /// settled. Otherwise it is resolved before anything else: a brand
+    /// account's library is only served with its page id.
+    async fn account_first(&self) -> Option<Result<Option<AccountInfo>>> {
+        if self.account_known.load(std::sync::atomic::Ordering::SeqCst) {
+            None
+        } else {
+            Some(self.account().await)
+        }
     }
 
     pub async fn like(&self, video_id: &str, action: &str) -> Result<LikeState> {
@@ -1533,19 +1550,25 @@ impl Ytm {
                 ..Default::default()
             });
         }
-        let account = self.account().await.ok().flatten();
-        let mut lib = Library {
-            signed_in: true,
-            mock: false,
-            account,
-            ..Default::default()
-        };
+        let early = self.account_first().await;
         let q = self.rp.query();
-        let (pl, al, ar) = tokio::join!(
+        let (account, pl, al, ar) = tokio::join!(
+            async {
+                match early {
+                    Some(a) => a,
+                    None => self.account().await,
+                }
+            },
             q.music_saved_playlists(),
             q.music_saved_albums(),
             q.music_saved_artists()
         );
+        let mut lib = Library {
+            signed_in: true,
+            mock: false,
+            account: account.ok().flatten(),
+            ..Default::default()
+        };
         if let Ok(p) = pl {
             lib.playlists = p.items.iter().map(playlist_from).collect();
         }
@@ -1572,7 +1595,25 @@ impl Ytm {
                 ..Default::default()
             });
         }
-        let account = self.account().await.ok().flatten();
+        // Everything at once: one after the other, the liked songs alone kept
+        // the sidebar's playlists waiting for many seconds.
+        let early = self.account_first().await;
+        let q = self.rp.query();
+        let (account, pl, al, ar, hist, liked) = tokio::join!(
+            async {
+                match early {
+                    Some(a) => a,
+                    None => self.account().await,
+                }
+            },
+            q.music_saved_playlists(),
+            q.music_saved_albums(),
+            q.music_saved_artists(),
+            q.music_history(),
+            // InnerTube with continuations (rustypipe stops at ~100).
+            self.liked_all()
+        );
+        let account = account.ok().flatten();
         crate::diag::log(format!(
             "library: account={}",
             account.as_ref().map(|a| a.name.as_str()).unwrap_or("(none)")
@@ -1586,19 +1627,19 @@ impl Ytm {
         // rustypipe first, but it often returns empty / errors when the
         // cookie jar is slightly off. Fall through to InnerTube browses
         // that match music.youtube.com itself.
-        match self.rp.query().music_saved_playlists().await {
+        match pl {
             Ok(p) => lib.playlists = p.items.iter().map(playlist_from).collect(),
             Err(e) => crate::diag::log(format!("library rustypipe playlists: {e}")),
         }
-        match self.rp.query().music_saved_albums().await {
+        match al {
             Ok(a) => lib.albums = a.items.iter().map(album_from).collect(),
             Err(e) => crate::diag::log(format!("library rustypipe albums: {e}")),
         }
-        match self.rp.query().music_saved_artists().await {
+        match ar {
             Ok(a) => lib.artists = a.items.iter().map(artist_from).collect(),
             Err(e) => crate::diag::log(format!("library rustypipe artists: {e}")),
         }
-        match self.rp.query().music_history().await {
+        match hist {
             Ok(h) => {
                 lib.recents = h.items.iter().map(|hi| track_from(&hi.item)).collect();
             }
@@ -1606,8 +1647,7 @@ impl Ytm {
         }
 
         let it = self.it();
-        // Liked songs: InnerTube with continuations (rustypipe stops at ~100).
-        match self.liked_all().await {
+        match liked {
             Ok(tracks) if !tracks.is_empty() => {
                 crate::diag::log(format!("library innertube liked_videos: {} tracks", tracks.len()));
                 lib.liked = tracks;

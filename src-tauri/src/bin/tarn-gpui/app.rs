@@ -1765,9 +1765,29 @@ impl Tarn {
         self.call::<Library>("get_library", json!({}), cx, move |this, r, cx| match r {
             Ok(l) => {
                 let empty = l.playlists.is_empty() && l.liked.is_empty() && l.albums.is_empty() && l.artists.is_empty();
-                if empty && attempt < retries && this.auth.signed_in {
-                    this.after(350 + attempt as u64 * 250, cx, move |this, cx| this.library_full(retries, attempt + 1, cx));
+                // Signed out here while auth says signed in: the session's
+                // cookies are not applied yet. That can take a few seconds.
+                let not_ready = !l.signed_in && this.auth.signed_in;
+                let max = if not_ready { retries.max(10) } else { retries };
+                if (empty || not_ready) && attempt < max && this.auth.signed_in {
+                    let wait = (350 + attempt as u64 * 250).min(1500);
+                    this.after(wait, cx, move |this, cx| this.library_full(retries, attempt + 1, cx));
                     return;
+                }
+                if not_ready && this.library.as_ref().is_some_and(|o| o.signed_in) {
+                    this.lib_loading = false;
+                    this.lib_partial = false;
+                    return;
+                }
+                let mut l = l;
+                let had = this.library.as_ref().map(|o| o.playlists.clone()).unwrap_or_default();
+                if l.playlists.is_empty() && !had.is_empty() {
+                    // A failed playlists request comes back as an empty list:
+                    // keep the sidebar as it was and ask again.
+                    l.playlists = had;
+                    if attempt < retries {
+                        this.after(1500 + attempt as u64 * 1000, cx, move |this, cx| this.library_full(retries, attempt + 1, cx));
+                    }
                 }
                 this.library = Some(this.with_pending(l));
                 if let Some(id) = this.player.track.as_ref().map(|t| t.id.clone()) {
