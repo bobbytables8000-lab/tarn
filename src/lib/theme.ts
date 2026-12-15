@@ -26,7 +26,11 @@ export function applyTheme(t: string | null | undefined) {
   paint();
 }
 
+let themeReady = false;
 export function initTheme() {
+  // Called by the launch animation first (so it has the right colours), then by main.ts.
+  if (themeReady) return;
+  themeReady = true;
   try {
     mq = window.matchMedia('(prefers-color-scheme: dark)');
     mq.addEventListener('change', () => { if (current === 'system') paint(); });
