@@ -42,9 +42,7 @@
 
     header {
       position: sticky; top: 0; z-index: 50;
-      backdrop-filter: blur(14px) saturate(1.2);
-      -webkit-backdrop-filter: blur(14px) saturate(1.2);
-      background: rgba(12,11,10,.55);
+      background: rgba(12,11,10,.9);
       border-bottom: 1px solid transparent;
       transition: border-color .3s;
     }
@@ -89,9 +87,7 @@
     /* ---------- hero ---------- */
     .hero { padding: 72px 0 0; text-align: center; position: relative; isolation: isolate; }
     .hero::before { content: ""; position: absolute; left: 50%; top: -120px; width: min(1100px, 130%); height: 720px; transform: translateX(-50%); z-index: -1;
-      background: radial-gradient(closest-side, rgba(var(--accent-rgb), .20), rgba(var(--accent-rgb), .05) 55%, transparent 72%); filter: blur(10px); pointer-events: none; }
-    .eyebrow { display: inline-flex; align-items: center; gap: 8px; padding: 6px 14px; margin-bottom: 22px; border: 1px solid var(--line); border-radius: 99px; font-size: 13px; font-weight: 600; color: var(--text-2); background: rgba(255,255,255,.03); }
-    .eyebrow i { width: 7px; height: 7px; border-radius: 50%; background: var(--accent); box-shadow: 0 0 10px var(--accent); }
+      background: radial-gradient(closest-side, rgba(var(--accent-rgb), .20), rgba(var(--accent-rgb), .05) 55%, transparent 72%); pointer-events: none; }
     .hero h1 {
       font-size: clamp(40px, 7.4vw, 88px); line-height: 1.02; letter-spacing: -0.04em; font-weight: 780; margin: 0 0 20px;
     }
@@ -104,9 +100,9 @@
     .stage { perspective: 1600px; margin-top: 64px; height: clamp(300px, 54vw, 640px); position: relative; }
     .rig { position: absolute; inset: 0; transform-style: preserve-3d;
       transform: rotateX(var(--rx, 24deg)) rotateY(var(--ry, 0deg)) translateY(var(--ty, 0px)) scale(var(--sc, .94));
-      transition: transform .12s linear; will-change: transform; }
+      will-change: transform; }
     .win { position: absolute; border-radius: 14px; overflow: hidden; border: 1px solid rgba(255,255,255,.12);
-      background: var(--bg-side); box-shadow: 0 40px 90px rgba(0,0,0,.6), 0 0 0 1px rgba(0,0,0,.4); }
+      background: var(--bg-side); box-shadow: 0 24px 50px rgba(0,0,0,.55); }
     .win img { display: block; width: 100%; height: auto; }
     .win.main { left: 50%; top: 0; width: min(900px, 86%); transform: translateX(-50%) translateZ(0); }
     .win.l { left: 0; top: 18%; width: 40%; transform: translateZ(-120px) rotateY(18deg); opacity: .9; }
@@ -126,10 +122,10 @@
     .dots span.on { background: var(--accent); width: 44px; }
     .device { perspective: 1400px; }
     .device .card3 { position: relative; transform-style: preserve-3d;
-      transform: rotateY(var(--dy, -14deg)) rotateX(var(--dx, 6deg)); transition: transform .15s linear;
+      transform: rotateY(var(--dy, -14deg)) rotateX(var(--dx, 6deg)); will-change: transform;
       border-radius: 14px; border: 1px solid rgba(255,255,255,.12); overflow: hidden;
-      box-shadow: 0 50px 100px rgba(0,0,0,.65); background: var(--bg-side); aspect-ratio: 2000 / 1264; }
-    .card3 img { position: absolute; inset: 0; width: 100%; height: 100%; opacity: 0; transform: scale(1.06); transition: opacity .6s var(--ease), transform .9s var(--ease); }
+      box-shadow: 0 30px 60px rgba(0,0,0,.6); background: var(--bg-side); aspect-ratio: 2000 / 1264; }
+    .card3 img { position: absolute; inset: 0; width: 100%; height: 100%; object-fit: cover; opacity: 0; transform: scale(1.06); transition: opacity .6s var(--ease), transform .9s var(--ease); }
     .card3 img.on { opacity: 1; transform: none; }
 
     /* ---------- features with 3D tilt ---------- */
@@ -150,6 +146,7 @@
     .f h3 { margin: 0 0 8px; font-size: 18px; transform: translateZ(26px); }
     .f p { margin: 0; color: var(--text-2); font-size: 14.5px; transform: translateZ(14px); }
 
+    .srv, .band, .final { content-visibility: auto; contain-intrinsic-size: auto 720px; }
     /* ---------- self-host ---------- */
     .srv { padding: 110px 0 0; }
     .srv-in { display: grid; grid-template-columns: 1fr 1.15fr; gap: 56px; align-items: center; }
@@ -158,15 +155,15 @@
     .srv p { color: var(--text-2); font-size: 17px; margin: 0 0 22px; max-width: 480px; }
     .code { margin: 0; padding: 18px 20px; background: #100f0d; border: 1px solid var(--line); border-radius: 14px; overflow-x: auto;
       font: 13px/1.65 ui-monospace, SFMono-Regular, Menlo, Consolas, monospace; color: #e9e4da; }
-    .srv-img { border-radius: 14px; overflow: hidden; border: 1px solid rgba(255,255,255,.12); box-shadow: 0 40px 90px rgba(0,0,0,.55); }
+    .srv-img { border-radius: 14px; overflow: hidden; border: 1px solid rgba(255,255,255,.12); box-shadow: 0 24px 50px rgba(0,0,0,.5); }
     .srv-img img { display: block; width: 100%; height: auto; }
 
     /* ---------- big showcase band ---------- */
     .band { margin: 110px 0 0; position: relative; }
     .band .rowimgs { display: grid; grid-template-columns: 1fr 1fr; gap: 20px; perspective: 1400px; }
     .band .rowimgs .tilt { border-radius: 14px; overflow: hidden; border: 1px solid var(--line);
-      box-shadow: 0 30px 70px rgba(0,0,0,.5); transform: rotateY(var(--bry, 0deg)) translateY(var(--bty, 0px)); transition: transform .15s linear; }
-    .band img { display: block; width: 100%; }
+      box-shadow: 0 20px 40px rgba(0,0,0,.5); transform: rotateY(var(--bry, 0deg)) translateY(var(--bty, 0px)); }
+    .band img { display: block; width: 100%; height: auto; }
 
     /* ---------- cta ---------- */
     .final { text-align: center; padding: 120px 0 90px; }
@@ -174,7 +171,7 @@
     .final p { color: var(--text-2); max-width: 520px; margin: 0 auto 30px; font-size: 18px; }
     .final .logo3d { width: 120px; height: 120px; margin: 0 auto 28px; perspective: 700px; }
     .final .logo3d .mark { width: 100%; height: 100%; border-radius: 28px; transform: rotateY(var(--ly, 0deg)) rotateX(var(--lx, 0deg));
-      box-shadow: 0 20px 50px rgba(0,0,0,.5); transition: transform .15s linear; }
+      box-shadow: 0 20px 50px rgba(0,0,0,.5); }
 
     footer { border-top: 1px solid var(--line); padding: 28px 0 48px; display: flex; justify-content: space-between; gap: 16px; flex-wrap: wrap; color: var(--text-3); font-size: 13px; }
 
@@ -227,7 +224,6 @@
   <main>
     <section class="hero">
       <div class="wrap">
-        <div class="eyebrow"><i></i> Free &amp; open source · Linux, Windows, macOS</div>
         <h1>YouTube Music,<br><span class="grad">on your desktop.</span></h1>
         <p class="lead">A fast, self-contained player with synced lyrics, DJ-style transitions and offline downloads. Sign in with Google if you want. It works without an account too.</p>
         <div class="cta">
@@ -238,9 +234,9 @@
 
         <div class="stage" id="stage">
           <div class="rig" id="rig">
-            <div class="win l"><img src="img/stats.webp" width="2000" height="1264" alt="Your listening stats in Tarn" /></div>
-            <div class="win r"><img src="img/lyrics.webp" width="2000" height="1264" alt="Synced lyrics in the fullscreen player" /></div>
-            <div class="win main"><img src="img/home.webp" width="2000" height="1264" alt="Tarn home screen, with shelves of albums and a dark player bar" /></div>
+            <div class="win l"><img src="img/stats.webp" width="1600" height="1011" alt="Your listening stats in Tarn" /></div>
+            <div class="win r"><img src="img/lyrics.webp" width="1600" height="1011" alt="Synced lyrics in the fullscreen player" /></div>
+            <div class="win main"><img src="img/home.webp" width="1600" height="1011" alt="Tarn home screen, with shelves of albums and a dark player bar" /></div>
           </div>
         </div>
       </div>
@@ -274,10 +270,10 @@
         </div>
         <div class="device">
           <div class="card3" id="card3">
-            <img class="on" src="img/home.webp" width="2000" height="1264" alt="Tarn home" />
-            <img src="img/lyrics.webp" width="2000" height="1264" alt="Tarn fullscreen lyrics" loading="lazy" />
-            <img src="img/stats.webp" width="2000" height="1264" alt="Tarn listening stats" loading="lazy" />
-            <img src="img/transitions.webp" width="2000" height="1264" alt="Tarn transition settings" loading="lazy" />
+            <img class="on" src="img/home.webp" width="1600" height="1011" alt="Tarn home" />
+            <img src="img/lyrics.webp" width="1600" height="1011" alt="Tarn fullscreen lyrics" loading="lazy" />
+            <img src="img/stats.webp" width="1600" height="1011" alt="Tarn listening stats" loading="lazy" />
+            <img src="img/transitions.webp" width="1600" height="1011" alt="Tarn transition settings" loading="lazy" />
           </div>
         </div>
       </div>
@@ -351,7 +347,7 @@
   -p 8484:8484 -v tarn:/data ghcr.io/rexsystems/tarn-server
 docker logs tarn   # address + password</code></pre>
         </div>
-        <div class="srv-img rv"><img src="img/search.webp" width="2000" height="1264" alt="Tarn search results, running in a browser tab" loading="lazy" /></div>
+        <div class="srv-img rv"><img src="img/search.webp" width="1600" height="1011" alt="Tarn search results, running in a browser tab" loading="lazy" /></div>
       </div>
     </section>
 
@@ -359,8 +355,8 @@ docker logs tarn   # address + password</code></pre>
     <section class="band">
       <div class="wrap">
         <div class="rowimgs" id="rowimgs">
-          <div class="tilt"><img src="img/album.webp" width="2000" height="1264" alt="An album page in Tarn" loading="lazy" /></div>
-          <div class="tilt"><img src="img/transitions.webp" width="2000" height="1264" alt="Crossfade and AutoMix settings in Tarn" loading="lazy" /></div>
+          <div class="tilt"><img src="img/album.webp" width="1600" height="1011" alt="An album page in Tarn" loading="lazy" /></div>
+          <div class="tilt"><img src="img/transitions.webp" width="1600" height="1011" alt="Crossfade and AutoMix settings in Tarn" loading="lazy" /></div>
         </div>
       </div>
     </section>
@@ -411,42 +407,52 @@ docker logs tarn   # address + password</code></pre>
       const band = $$('#rowimgs .tilt'), logo = $('#logo3d .mark');
       let pointer = { x: 0, y: 0 };
 
+      let queued = false;
+      function schedule() { if (!queued) { queued = true; requestAnimationFrame(() => { queued = false; onScroll(); }); } }
+
       function onScroll() {
         const y = scrollY;
         header.classList.toggle('stuck', y > 10);
         if (reduce) return;
 
-        // hero rig lays flat as you scroll past it
+        // hero rig lays flat as you scroll past it (skipped once it is off screen)
         const r = stage.getBoundingClientRect();
-        const p = clamp(1 - (r.top + r.height * .2) / innerHeight, 0, 1); // 0 .. 1
-        rig.style.setProperty('--rx', `${24 - p * 24 + pointer.y * -4}deg`);
-        rig.style.setProperty('--ry', `${pointer.x * 7}deg`);
-        rig.style.setProperty('--ty', `${p * -30}px`);
-        rig.style.setProperty('--sc', `${.94 + p * .06}`);
+        if (r.bottom > -200 && r.top < innerHeight) {
+          const p = clamp(1 - (r.top + r.height * .2) / innerHeight, 0, 1); // 0 .. 1
+          rig.style.setProperty('--rx', `${24 - p * 24 + pointer.y * -4}deg`);
+          rig.style.setProperty('--ry', `${pointer.x * 7}deg`);
+          rig.style.setProperty('--ty', `${p * -30}px`);
+          rig.style.setProperty('--sc', `${.94 + p * .06}`);
+        }
 
         // pinned story
         const sr = story.getBoundingClientRect();
-        if (innerWidth > 860) {
+        if (innerWidth > 860 && sr.bottom > 0 && sr.top < innerHeight) {
           const t = clamp(-sr.top / (sr.height - innerHeight), 0, .999);
           const idx = Math.floor(t * steps.length);
-          steps.forEach((s, i) => s.classList.toggle('on', i === idx));
-          dots.forEach((d, i) => d.classList.toggle('on', i === idx));
-          imgs.forEach((im, i) => im.classList.toggle('on', i === idx));
+          if (idx !== lastIdx) {
+            lastIdx = idx;
+            steps.forEach((s, i) => s.classList.toggle('on', i === idx));
+            dots.forEach((d, i) => d.classList.toggle('on', i === idx));
+            imgs.forEach((im, i) => im.classList.toggle('on', i === idx));
+          }
           card3.style.setProperty('--dy', `${-14 + t * 28}deg`);
           card3.style.setProperty('--dx', `${6 - Math.abs(t - .5) * 8}deg`);
         }
 
-        // showcase band: images swing in
+        // showcase band: images swing in (only while on screen)
         band.forEach((el, i) => {
           const br = el.getBoundingClientRect();
+          if (br.bottom < -100 || br.top > innerHeight + 100) return;
           const q = clamp((br.top - innerHeight * .2) / innerHeight, -.5, 1);
           el.style.setProperty('--bry', `${(i ? -1 : 1) * q * 16}deg`);
           el.style.setProperty('--bty', `${q * 40}px`);
         });
       }
+      let lastIdx = -1;
 
-      addEventListener('scroll', () => requestAnimationFrame(onScroll), { passive: true });
-      addEventListener('resize', onScroll);
+      addEventListener('scroll', schedule, { passive: true });
+      addEventListener('resize', schedule);
       onScroll();
 
       if (reduce) return;
@@ -464,14 +470,24 @@ docker logs tarn   # address + password</code></pre>
       lio.observe(logo);
       logo.addEventListener('pointerenter', () => { if (!logo.classList.contains('pre')) redraw(logo); });
 
-      // mouse parallax (hero + logo)
+      // mouse parallax (hero + logo): only while the hero is on screen
+      let pmQueued = false, pmEvent = null;
       addEventListener('pointermove', (e) => {
-        pointer.x = e.clientX / innerWidth - .5;
-        pointer.y = e.clientY / innerHeight - .5;
-        requestAnimationFrame(onScroll);
-        const lr = logo.getBoundingClientRect();
-        logo.style.setProperty('--ly', `${clamp((e.clientX - (lr.left + lr.width / 2)) / 18, -26, 26)}deg`);
-        logo.style.setProperty('--lx', `${clamp(-(e.clientY - (lr.top + lr.height / 2)) / 18, -26, 26)}deg`);
+        pmEvent = e;
+        if (pmQueued) return;
+        pmQueued = true;
+        requestAnimationFrame(() => {
+          pmQueued = false;
+          const ev = pmEvent;
+          pointer.x = ev.clientX / innerWidth - .5;
+          pointer.y = ev.clientY / innerHeight - .5;
+          if (scrollY < innerHeight * 1.2) schedule();
+          const lr = logo.getBoundingClientRect();
+          if (lr.bottom > 0 && lr.top < innerHeight) {
+            logo.style.setProperty('--ly', `${clamp((ev.clientX - (lr.left + lr.width / 2)) / 18, -26, 26)}deg`);
+            logo.style.setProperty('--lx', `${clamp(-(ev.clientY - (lr.top + lr.height / 2)) / 18, -26, 26)}deg`);
+          }
+        });
       }, { passive: true });
 
       // 3D tilt + spotlight on feature cards
