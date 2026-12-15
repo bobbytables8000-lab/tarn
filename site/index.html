@@ -100,9 +100,9 @@
     .stage { perspective: 1600px; margin-top: 64px; height: clamp(300px, 54vw, 640px); position: relative; }
     .rig { position: absolute; inset: 0; transform-style: preserve-3d;
       transform: rotateX(var(--rx, 24deg)) rotateY(var(--ry, 0deg)) translateY(var(--ty, 0px)) scale(var(--sc, .94));
-      will-change: transform; }
+      will-change: transform; backface-visibility: hidden; contain: layout; }
     .win { position: absolute; border-radius: 14px; overflow: hidden; border: 1px solid rgba(255,255,255,.12);
-      background: var(--bg-side); box-shadow: 0 24px 50px rgba(0,0,0,.55); }
+      background: var(--bg-side); box-shadow: 0 24px 50px rgba(0,0,0,.55); backface-visibility: hidden; }
     .win img { display: block; width: 100%; height: auto; }
     .win.main { left: 50%; top: 0; width: min(900px, 86%); transform: translateX(-50%) translateZ(0); }
     .win.l { left: 0; top: 18%; width: 40%; transform: translateZ(-120px) rotateY(18deg); opacity: .9; }
@@ -122,11 +122,11 @@
     .dots span.on { background: var(--accent); width: 44px; }
     .device { perspective: 1400px; }
     .device .card3 { position: relative; transform-style: preserve-3d;
-      transform: rotateY(var(--dy, -14deg)) rotateX(var(--dx, 6deg)); will-change: transform;
+      transform: rotateY(-14deg) rotateX(6deg); will-change: transform; backface-visibility: hidden;
       border-radius: 14px; border: 1px solid rgba(255,255,255,.12); overflow: hidden;
       box-shadow: 0 30px 60px rgba(0,0,0,.6); background: var(--bg-side); aspect-ratio: 2000 / 1264; }
-    .card3 img { position: absolute; inset: 0; width: 100%; height: 100%; object-fit: cover; opacity: 0; transform: scale(1.06); transition: opacity .6s var(--ease), transform .9s var(--ease); }
-    .card3 img.on { opacity: 1; transform: none; }
+    .card3 img { position: absolute; inset: 0; width: 100%; height: 100%; object-fit: cover; opacity: 0; visibility: hidden; transform: scale(1.06); transition: opacity .6s var(--ease), transform .9s var(--ease), visibility 0s .9s; }
+    .card3 img.on { opacity: 1; visibility: visible; transform: none; transition-delay: 0s; }
 
     /* ---------- features with 3D tilt ---------- */
     .sec-h { text-align: center; padding: 110px 0 40px; }
@@ -136,9 +136,9 @@
     .f {
       position: relative; background: linear-gradient(160deg, var(--bg-elev), #121110); border: 1px solid var(--line);
       border-radius: 18px; padding: 26px 24px 24px; overflow: hidden; transform-style: preserve-3d;
-      transform: rotateX(var(--tx, 0deg)) rotateY(var(--ty, 0deg));
-      transition: transform .2s var(--ease), border-color .3s, opacity .7s var(--ease);
+      transition: transform .18s var(--ease), border-color .3s, opacity .7s var(--ease);
     }
+    .f:hover { will-change: transform; }
     .f:hover { border-color: rgba(var(--accent-rgb), .35); }
     .f .ic { width: 42px; height: 42px; border-radius: 12px; display: grid; place-items: center; margin-bottom: 16px;
       background: rgba(var(--accent-rgb), .12); color: var(--accent); transform: translateZ(40px); }
@@ -161,16 +161,16 @@
     /* ---------- big showcase band ---------- */
     .band { margin: 110px 0 0; position: relative; }
     .band .rowimgs { display: grid; grid-template-columns: 1fr 1fr; gap: 20px; perspective: 1400px; }
-    .band .rowimgs .tilt { border-radius: 14px; overflow: hidden; border: 1px solid var(--line);
-      box-shadow: 0 20px 40px rgba(0,0,0,.5); transform: rotateY(var(--bry, 0deg)) translateY(var(--bty, 0px)); }
-    .band img { display: block; width: 100%; height: auto; }
+    .band .rowimgs .tilt { border-radius: 14px; border: 1px solid var(--line); will-change: transform; backface-visibility: hidden;
+      box-shadow: 0 20px 40px rgba(0,0,0,.5); }
+    .band img { display: block; width: 100%; height: auto; border-radius: 13px; }
 
     /* ---------- cta ---------- */
     .final { text-align: center; padding: 120px 0 90px; }
     .final h2 { font-size: clamp(36px, 6vw, 70px); letter-spacing: -0.04em; line-height: 1.02; margin: 0 0 16px; }
     .final p { color: var(--text-2); max-width: 520px; margin: 0 auto 30px; font-size: 18px; }
     .final .logo3d { width: 120px; height: 120px; margin: 0 auto 28px; perspective: 700px; }
-    .final .logo3d .mark { width: 100%; height: 100%; border-radius: 28px; transform: rotateY(var(--ly, 0deg)) rotateX(var(--lx, 0deg));
+    .final .logo3d .mark { width: 100%; height: 100%; border-radius: 28px; will-change: transform;
       box-shadow: 0 20px 50px rgba(0,0,0,.5); }
 
     footer { border-top: 1px solid var(--line); padding: 28px 0 48px; display: flex; justify-content: space-between; gap: 16px; flex-wrap: wrap; color: var(--text-3); font-size: 13px; }
@@ -234,9 +234,9 @@
 
         <div class="stage" id="stage">
           <div class="rig" id="rig">
-            <div class="win l"><img src="img/stats.webp" width="1600" height="1011" alt="Your listening stats in Tarn" /></div>
-            <div class="win r"><img src="img/lyrics.webp" width="1600" height="1011" alt="Synced lyrics in the fullscreen player" /></div>
-            <div class="win main"><img src="img/home.webp" width="1600" height="1011" alt="Tarn home screen, with shelves of albums and a dark player bar" /></div>
+            <div class="win l"><img decoding="async" src="img/stats.webp" width="1600" height="1011" alt="Your listening stats in Tarn" /></div>
+            <div class="win r"><img decoding="async" src="img/lyrics.webp" width="1600" height="1011" alt="Synced lyrics in the fullscreen player" /></div>
+            <div class="win main"><img decoding="async" fetchpriority="high" src="img/home.webp" width="1600" height="1011" alt="Tarn home screen, with shelves of albums and a dark player bar" /></div>
           </div>
         </div>
       </div>
@@ -270,10 +270,10 @@
         </div>
         <div class="device">
           <div class="card3" id="card3">
-            <img class="on" src="img/home.webp" width="1600" height="1011" alt="Tarn home" />
-            <img src="img/lyrics.webp" width="1600" height="1011" alt="Tarn fullscreen lyrics" loading="lazy" />
-            <img src="img/stats.webp" width="1600" height="1011" alt="Tarn listening stats" loading="lazy" />
-            <img src="img/transitions.webp" width="1600" height="1011" alt="Tarn transition settings" loading="lazy" />
+            <img decoding="async" class="on" src="img/home.webp" width="1600" height="1011" alt="Tarn home" />
+            <img decoding="async" src="img/lyrics.webp" width="1600" height="1011" alt="Tarn fullscreen lyrics" loading="lazy" />
+            <img decoding="async" src="img/stats.webp" width="1600" height="1011" alt="Tarn listening stats" loading="lazy" />
+            <img decoding="async" src="img/transitions.webp" width="1600" height="1011" alt="Tarn transition settings" loading="lazy" />
           </div>
         </div>
       </div>
@@ -347,7 +347,7 @@
   -p 8484:8484 -v tarn:/data ghcr.io/rexsystems/tarn-server
 docker logs tarn   # address + password</code></pre>
         </div>
-        <div class="srv-img rv"><img src="img/search.webp" width="1600" height="1011" alt="Tarn search results, running in a browser tab" loading="lazy" /></div>
+        <div class="srv-img rv"><img decoding="async" src="img/search.webp" width="1600" height="1011" alt="Tarn search results, running in a browser tab" loading="lazy" /></div>
       </div>
     </section>
 
@@ -355,8 +355,8 @@ docker logs tarn   # address + password</code></pre>
     <section class="band">
       <div class="wrap">
         <div class="rowimgs" id="rowimgs">
-          <div class="tilt"><img src="img/album.webp" width="1600" height="1011" alt="An album page in Tarn" loading="lazy" /></div>
-          <div class="tilt"><img src="img/transitions.webp" width="1600" height="1011" alt="Crossfade and AutoMix settings in Tarn" loading="lazy" /></div>
+          <div class="tilt"><img decoding="async" src="img/album.webp" width="1600" height="1011" alt="An album page in Tarn" loading="lazy" /></div>
+          <div class="tilt"><img decoding="async" src="img/transitions.webp" width="1600" height="1011" alt="Crossfade and AutoMix settings in Tarn" loading="lazy" /></div>
         </div>
       </div>
     </section>
@@ -407,28 +407,39 @@ docker logs tarn   # address + password</code></pre>
       const band = $$('#rowimgs .tilt'), logo = $('#logo3d .mark');
       let pointer = { x: 0, y: 0 };
 
-      let queued = false;
+      // geometry is measured once (and on resize) so scrolling never forces layout
+      let M = null;
+      const absTop = (el) => { let y = 0; for (let n = el; n; n = n.offsetParent) y += n.offsetTop; return y; };
+      function measure() {
+        M = {
+          stageTop: absTop(stage), stageH: stage.offsetHeight,
+          storyTop: absTop(story), storyH: story.offsetHeight,
+          band: band.map((el) => ({ top: absTop(el), h: el.offsetHeight })),
+          vh: innerHeight, wide: innerWidth > 860,
+        };
+      }
+      const set = (el, v) => { el.style.transform = v; };
+      let queued = false, lastStuck = null, lastIdx = -1, lastDev = '';
       function schedule() { if (!queued) { queued = true; requestAnimationFrame(() => { queued = false; onScroll(); }); } }
 
       function onScroll() {
-        const y = scrollY;
-        header.classList.toggle('stuck', y > 10);
+        if (!M) measure();
+        const y = scrollY, vh = M.vh;
+        const stuck = y > 10;
+        if (stuck !== lastStuck) { lastStuck = stuck; header.classList.toggle('stuck', stuck); }
         if (reduce) return;
 
         // hero rig lays flat as you scroll past it (skipped once it is off screen)
-        const r = stage.getBoundingClientRect();
-        if (r.bottom > -200 && r.top < innerHeight) {
-          const p = clamp(1 - (r.top + r.height * .2) / innerHeight, 0, 1); // 0 .. 1
-          rig.style.setProperty('--rx', `${24 - p * 24 + pointer.y * -4}deg`);
-          rig.style.setProperty('--ry', `${pointer.x * 7}deg`);
-          rig.style.setProperty('--ty', `${p * -30}px`);
-          rig.style.setProperty('--sc', `${.94 + p * .06}`);
+        const sTop = M.stageTop - y;
+        if (sTop + M.stageH > -200 && sTop < vh) {
+          const p = clamp(1 - (sTop + M.stageH * .2) / vh, 0, 1);
+          set(rig, `rotateX(${(24 - p * 24 + pointer.y * -4).toFixed(2)}deg) rotateY(${(pointer.x * 7).toFixed(2)}deg) translate3d(0,${(p * -30).toFixed(1)}px,0) scale(${(.94 + p * .06).toFixed(3)})`);
         }
 
         // pinned story
-        const sr = story.getBoundingClientRect();
-        if (innerWidth > 860 && sr.bottom > 0 && sr.top < innerHeight) {
-          const t = clamp(-sr.top / (sr.height - innerHeight), 0, .999);
+        const rTop = M.storyTop - y;
+        if (M.wide && rTop + M.storyH > 0 && rTop < vh) {
+          const t = clamp(-rTop / (M.storyH - vh), 0, .999);
           const idx = Math.floor(t * steps.length);
           if (idx !== lastIdx) {
             lastIdx = idx;
@@ -436,23 +447,22 @@ docker logs tarn   # address + password</code></pre>
             dots.forEach((d, i) => d.classList.toggle('on', i === idx));
             imgs.forEach((im, i) => im.classList.toggle('on', i === idx));
           }
-          card3.style.setProperty('--dy', `${-14 + t * 28}deg`);
-          card3.style.setProperty('--dx', `${6 - Math.abs(t - .5) * 8}deg`);
+          const v = `rotateY(${(-14 + t * 28).toFixed(2)}deg) rotateX(${(6 - Math.abs(t - .5) * 8).toFixed(2)}deg)`;
+          if (v !== lastDev) { lastDev = v; set(card3, v); }
         }
 
         // showcase band: images swing in (only while on screen)
         band.forEach((el, i) => {
-          const br = el.getBoundingClientRect();
-          if (br.bottom < -100 || br.top > innerHeight + 100) return;
-          const q = clamp((br.top - innerHeight * .2) / innerHeight, -.5, 1);
-          el.style.setProperty('--bry', `${(i ? -1 : 1) * q * 16}deg`);
-          el.style.setProperty('--bty', `${q * 40}px`);
+          const m = M.band[i], top = m.top - y;
+          if (top + m.h < -100 || top > vh + 100) return;
+          const q = clamp((top - vh * .2) / vh, -.5, 1);
+          set(el, `rotateY(${((i ? -1 : 1) * q * 16).toFixed(2)}deg) translate3d(0,${(q * 40).toFixed(1)}px,0)`);
         });
       }
-      let lastIdx = -1;
 
       addEventListener('scroll', schedule, { passive: true });
-      addEventListener('resize', schedule);
+      addEventListener('resize', () => { M = null; schedule(); });
+      addEventListener('load', () => { M = null; schedule(); });
       onScroll();
 
       if (reduce) return;
@@ -484,8 +494,7 @@ docker logs tarn   # address + password</code></pre>
           if (scrollY < innerHeight * 1.2) schedule();
           const lr = logo.getBoundingClientRect();
           if (lr.bottom > 0 && lr.top < innerHeight) {
-            logo.style.setProperty('--ly', `${clamp((ev.clientX - (lr.left + lr.width / 2)) / 18, -26, 26)}deg`);
-            logo.style.setProperty('--lx', `${clamp(-(ev.clientY - (lr.top + lr.height / 2)) / 18, -26, 26)}deg`);
+            set(logo, `rotateY(${clamp((ev.clientX - (lr.left + lr.width / 2)) / 18, -26, 26).toFixed(1)}deg) rotateX(${clamp(-(ev.clientY - (lr.top + lr.height / 2)) / 18, -26, 26).toFixed(1)}deg)`);
           }
         });
       }, { passive: true });
@@ -495,10 +504,9 @@ docker logs tarn   # address + password</code></pre>
         el.addEventListener('pointermove', (e) => {
           const b = el.getBoundingClientRect();
           const x = (e.clientX - b.left) / b.width, y = (e.clientY - b.top) / b.height;
-          el.style.setProperty('--ty', `${(x - .5) * 12}deg`);
-          el.style.setProperty('--tx', `${(.5 - y) * 12}deg`);
+          set(el, `rotateX(${((.5 - y) * 12).toFixed(1)}deg) rotateY(${((x - .5) * 12).toFixed(1)}deg)`);
         });
-        el.addEventListener('pointerleave', () => { el.style.setProperty('--tx', '0deg'); el.style.setProperty('--ty', '0deg'); });
+        el.addEventListener('pointerleave', () => set(el, ''));
       });
     })();
   </script>
