@@ -7,7 +7,8 @@
   <meta name="description" content="Download Tarn for Windows, macOS, Linux, Android and iOS. Always the latest build, straight from GitHub Releases." />
   <link rel="icon" href="favicon.png" type="image/png" />
   <meta property="og:title" content="Download Tarn" />
-  <meta property="og:image" content="logo.png" />
+  <meta property="og:image" content="https://tarn.rexsystems.me/img/og.jpg" />
+  <meta name="twitter:card" content="summary_large_image" />
   <meta name="theme-color" content="#0c0b0a" />
   <style>
     :root {
@@ -83,7 +84,7 @@
     .tag { align-self: flex-start; font-size: 11px; font-weight: 700; letter-spacing: .08em; text-transform: uppercase; color: var(--accent);
       border: 1px solid rgba(var(--accent-rgb), .35); border-radius: 99px; padding: 2px 9px; }
 
-    .more { display: grid; grid-template-columns: repeat(3, 1fr); gap: 16px; padding: 24px 0 80px; }
+    .more { display: grid; grid-template-columns: repeat(auto-fit, minmax(230px, 1fr)); gap: 16px; padding: 24px 0 80px; }
     .more div { border: 1px solid var(--line); border-radius: 14px; padding: 20px; background: var(--bg-elev); }
     .more h3 { margin: 0 0 6px; font-size: 16px; } .more p { margin: 0; color: var(--text-2); font-size: 14px; }
     code { background: rgba(255,255,255,.07); padding: 1px 6px; border-radius: 6px; font-size: .9em; }
@@ -149,6 +150,7 @@
     <section class="more">
       <div><h3>It updates itself</h3><p>On desktop, Tarn checks for signed updates and offers them in the app. You only download once.</p></div>
       <div><h3>Not sure which file?</h3><p>Windows: the <code>.exe</code> installer. macOS: the <code>.dmg</code> for your chip. Linux: <code>.AppImage</code> runs anywhere.</p></div>
+      <div><h3>Prefer a browser?</h3><p>Run Tarn Server with Docker on a home machine and open it from any device: <code>docker run -d -p 8484:8484 -v tarn:/data ghcr.io/rexsystems/tarn-server</code></p></div>
       <div><h3>Older builds</h3><p>Every release is kept on <a href="https://github.com/rexsystems/tarn/releases">GitHub Releases</a>, with signatures for each file.</p></div>
     </section>
 
