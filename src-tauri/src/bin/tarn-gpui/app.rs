@@ -448,6 +448,8 @@ pub struct Tarn {
     pub home_boot: bool,
     pub home_anim: HomeAnim,
     pub home_anim_at: std::time::Instant,
+    /// Launch animation (splash.rs) plays over the first window.
+    pub splash: bool,
     home_apply_gen: u64,
     home_inflight: bool,
     pub explore: Option<Explore>,
@@ -558,6 +560,7 @@ impl Tarn {
             home_boot: true,
             home_anim: HomeAnim::Idle,
             home_anim_at: std::time::Instant::now(),
+            splash: crate::splash::take(),
             home_apply_gen: 0,
             home_inflight: false,
             explore: None,

@@ -649,6 +649,7 @@ impl Tarn {
             .children(tb_over)
             .children(self.render_overlays(window, cx))
             .children(crate::desktop::resize_handles(window))
+            .children(crate::splash::overlay(self.splash, &t))
             .into_any_element()
     }
 }

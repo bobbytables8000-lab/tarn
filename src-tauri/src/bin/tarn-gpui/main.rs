@@ -37,6 +37,7 @@ mod scrobble;
 mod search;
 mod shell;
 mod slider;
+mod splash;
 mod smart;
 mod store;
 mod theme;
