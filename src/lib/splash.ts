@@ -12,23 +12,25 @@ const MOUNTAINS = 'M48.5 308.8 L153.4 183 L231.5 272.7 L331.4 144.8 L460.3 305.9
 const WATER =
   'M36 372 H62 C85 372 100 352.5 122 352.5 C146 352.5 165 384 190 384 C216 384 240 349 266 349 C293 349 312 384 338 384 C362 384 380 358.5 402 358.5 C424 358.5 436 372 456 372 H476';
 
+// The water, its shine and the glow use the logo's own amber, never the
+// accent (that follows the playing song's cover art).
 const CSS = `
 #tarn-splash { position: fixed; inset: 0; z-index: 2147483000; display: flex; flex-direction: column; align-items: center; justify-content: center; gap: 22px;
   background: var(--bg, #0c0b0a); color: var(--text, #f5f3f0); opacity: 1; transition: opacity .55s cubic-bezier(.4, 0, .2, 1); }
 #tarn-splash::before { content: ""; position: absolute; left: 50%; top: 50%; width: min(70vmin, 560px); height: min(70vmin, 560px); transform: translate(-50%, -58%) scale(.6);
-  background: radial-gradient(closest-side, rgba(var(--accent-rgb, 224, 164, 90), .22), transparent 70%); opacity: 0; animation: tarn-glow 1.6s .35s cubic-bezier(.2, .7, .2, 1) forwards; pointer-events: none; }
+  background: radial-gradient(closest-side, rgba(211, 145, 61, .22), transparent 70%); opacity: 0; animation: tarn-glow 1.6s .35s cubic-bezier(.2, .7, .2, 1) forwards; pointer-events: none; }
 #tarn-splash.out { opacity: 0; pointer-events: none; }
 #tarn-splash.out .tarn-logo { transform: scale(1.06); }
 #tarn-splash .tarn-logo { position: relative; width: clamp(120px, 22vmin, 190px); height: auto; overflow: visible; transition: transform .55s cubic-bezier(.4, 0, .2, 1); }
 #tarn-splash .tarn-logo path { fill: none; stroke-dasharray: 1; stroke-dashoffset: 1; opacity: 0; }
 #tarn-splash .m { stroke: var(--text, #f9f5ea); stroke-width: 31; stroke-linejoin: miter; stroke-miterlimit: 10;
   animation: tarn-draw .95s .15s cubic-bezier(.65, 0, .35, 1) forwards; }
-#tarn-splash .w { stroke: var(--accent, #d3913d); stroke-width: 13.2; stroke-linecap: round;
+#tarn-splash .w { stroke: #d3913d; stroke-width: 13.2; stroke-linecap: round;
   animation: tarn-draw .85s .5s cubic-bezier(.65, 0, .35, 1) forwards, tarn-shine .7s 1.3s ease-out; }
 #tarn-splash .tarn-name { position: relative; font-size: clamp(22px, 4.2vmin, 34px); font-weight: 700; letter-spacing: .5em; padding-left: .5em; text-transform: none;
   opacity: 0; transform: translateY(8px); animation: tarn-name 0.75s 1.0s cubic-bezier(.2, .7, .2, 1) forwards; }
 @keyframes tarn-draw { from { stroke-dashoffset: 1; opacity: 0; } 1% { opacity: 1; } to { stroke-dashoffset: 0; opacity: 1; } }
-@keyframes tarn-shine { 0%, 100% { filter: none; } 45% { filter: drop-shadow(0 0 7px var(--accent, #d3913d)); } }
+@keyframes tarn-shine { 0%, 100% { filter: none; } 45% { filter: drop-shadow(0 0 7px #d3913d); } }
 @keyframes tarn-name { from { opacity: 0; transform: translateY(8px); letter-spacing: .9em; } to { opacity: 1; transform: none; letter-spacing: .5em; } }
 @keyframes tarn-glow { to { opacity: 1; transform: translate(-50%, -58%) scale(1); } }
 `;

@@ -22,6 +22,9 @@ const TOTAL_MS: f32 = 2300.;
 /// The fade-out starts here and lasts `TOTAL_MS - FADE_AT`.
 const FADE_AT: f32 = 1800.;
 
+/// The amber of the Tarn logo's water line.
+const LOGO_AMBER: u32 = 0xd3913d;
+
 static SHOWN: AtomicBool = AtomicBool::new(false);
 
 /// True the first time it is asked in this process (and when not switched off),
@@ -206,7 +209,9 @@ pub fn overlay(active: bool, t: &Theme) -> Option<AnyElement> {
     if !active {
         return None;
     }
-    let (bg, text, accent) = (hex_or(t.bg, 0x0c0b0a), t.text, t.accent);
+    // The water is the logo's own amber, not the accent (which follows the
+    // playing song's cover art).
+    let (bg, text, accent) = (hex_or(t.bg, 0x0c0b0a), t.text, hex(LOGO_AMBER));
     Some(
         div()
             .absolute()
