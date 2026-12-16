@@ -56,7 +56,7 @@ minisign-verify = { version = "0.3", optional = true }
 base64 = { version = "0.22", optional = true }
 flate2 = { version = "1", optional = true }
 tar = { version = "0.4", optional = true }
-gpui_platform = { version = "0.3", optional = true, features = ["x11", "wayland"] }
+gpui_platform = { version = "0.3", optional = true, features = ["font-kit", "x11", "wayland"] }
 futures = { version = "0.3", optional = true }
 # Bass haptics: a local ws:// client for Intiface Central.
 tokio-tungstenite = { version = "0.29", optional = true }
