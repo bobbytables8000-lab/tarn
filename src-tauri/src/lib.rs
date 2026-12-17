@@ -1811,6 +1811,12 @@ fn remote_stop() {}
 
 #[cfg(mobile)]
 #[tauri::command]
+fn remote_new_link() -> Result<(), String> {
+    Err("The phone remote runs on the desktop app".into())
+}
+
+#[cfg(mobile)]
+#[tauri::command]
 fn remote_status() -> serde_json::Value {
     serde_json::json!({ "running": false, "url": null, "qr_svg": null, "error": null })
 }
