@@ -1361,6 +1361,10 @@ pub(crate) async fn start_playback_at(
         index
     };
     let gen = app.player.play_gen();
+    #[cfg(target_os = "ios")]
+    if !paused {
+        crate::ios_media::ensure_playback_session();
+    }
 
     // Cover/accent is decorative - never block the play path on it.
     if let Some(url) = cover {
@@ -1978,11 +1982,17 @@ fn pause(app: AppS) {
 
 #[tauri::command]
 fn resume(app: AppS) {
+    #[cfg(target_os = "ios")]
+    crate::ios_media::ensure_playback_session();
     app.player.resume();
 }
 
 #[tauri::command]
 fn toggle(app: AppS) {
+    #[cfg(target_os = "ios")]
+    if !app.player.snapshot().playing {
+        crate::ios_media::ensure_playback_session();
+    }
     app.player.toggle();
 }
 
@@ -3288,6 +3298,10 @@ fn maybe_blend(app: &Arc<App>) {
         ));
     }
     let gen = app.player.play_gen();
+    #[cfg(target_os = "ios")]
+    if !paused {
+        crate::ios_media::ensure_playback_session();
+    }
     let app = app.clone();
     tauri::async_runtime::spawn(async move {
         let id = track.id.clone();
