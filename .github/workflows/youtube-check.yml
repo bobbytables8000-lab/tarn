@@ -1,0 +1,91 @@
+name: YouTube playback check
+
+# Searches for 12 songs and plays the start of each, the way the app does, to
+# notice when a change at YouTube breaks Tarn. GitHub emails about failed runs.
+
+on:
+  schedule:
+    - cron: "23 5 * * *"
+  workflow_dispatch:
+
+concurrency:
+  group: youtube-check
+  cancel-in-progress: true
+
+permissions:
+  contents: read
+
+env:
+  CARGO_TERM_COLOR: always
+
+jobs:
+  playback:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 90
+    steps:
+      - uses: actions/checkout@08c6903cd8c0fde910a37f88322edcfb5dd907a8 # v5.0.0
+
+      - name: Setup Rust
+        uses: dtolnay/rust-toolchain@683b588c487a69d01f6c6ddf40f036ff682cc2c8 # stable @ 2026-10
+        with:
+          toolchain: stable
+
+      # Reads the cache CI's rust job saves on main.
+      - name: Rust cache
+        uses: Swatinem/rust-cache@6323deb102c322ba6fcbdcafc7e3dddab59af2b6 # v2.9.2
+        with:
+          workspaces: src-tauri -> target
+          shared-key: ci-rust
+          save-if: false
+
+      - name: Install Linux dependencies
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y --no-install-recommends \
+            libwebkit2gtk-4.1-dev libgtk-3-dev libayatana-appindicator3-dev \
+            librsvg2-dev libssl-dev pkg-config libdbus-1-dev libasound2-dev
+
+      - name: Build playcheck
+        working-directory: src-tauri
+        run: cargo build --bin playcheck
+
+      # Exit codes are in playcheck.rs: 1 is broken, 3 is a refused IP address.
+      - name: Play 12 songs
+        shell: bash
+        run: |
+          check() {
+            code=0
+            src-tauri/target/debug/playcheck --batch | tee result.txt || code=$?
+          }
+          check
+          if [ "$code" -ne 0 ] && [ "$code" -ne 3 ]; then
+            echo "Something failed, trying once more in a minute"
+            sleep 60
+            check
+          fi
+
+          case "$code" in
+            0) title="Playback works" ;;
+            3) title="YouTube blocked this runner, so playback was not fully checked" ;;
+            *) title="Playback is broken" ;;
+          esac
+          {
+            echo "### $title"
+            echo
+            if [ "$code" -eq 3 ]; then
+              echo "YouTube often refuses data-center addresses like GitHub's (\"confirm you're not a bot\"). That is not a Tarn bug. To check for real, play a few songs in Tarn at home."
+              echo
+            fi
+            echo '```'
+            grep -E '^(OK|BLOCKED|SKIP|FAIL|BATCH) ' result.txt || echo "playcheck stopped before the first song"
+            echo '```'
+          } >> "$GITHUB_STEP_SUMMARY"
+
+          case "$code" in
+            0) ;;
+            3) echo "::notice title=YouTube blocked this runner::$(grep '^BATCH ' result.txt)" ;;
+            *)
+              echo "::error title=Playback is broken::$(grep '^BATCH ' result.txt || echo "playcheck exited with $code")"
+              exit 1
+              ;;
+          esac
