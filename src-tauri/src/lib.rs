@@ -59,8 +59,7 @@ mod tray;
 mod thumbbar;
 #[cfg(target_os = "macos")]
 mod dock;
-#[cfg(desktop)]
-mod remote;
+pub mod remote;
 mod jam;
 mod rpm_update;
 // Phones: system media session / Discord presence are desktop-only for now.
@@ -1801,48 +1800,60 @@ async fn jam_add(track: Track) -> Result<(), String> {
 
 #[cfg(mobile)]
 #[tauri::command]
-fn remote_start() -> Result<(), String> {
+fn remote_start(_app: AppS, _handle: Host) -> Result<remote::RemoteInfo, String> {
     Err("The phone remote runs on the desktop app".into())
 }
 
 #[cfg(mobile)]
 #[tauri::command]
-fn remote_stop() {}
-
-#[cfg(mobile)]
-#[tauri::command]
-fn remote_status() -> serde_json::Value {
-    serde_json::json!({ "running": false, "url": null, "qr_svg": null, "error": null })
+fn remote_stop(_app: AppS) {
+    // No-op on mobile
 }
 
 #[cfg(mobile)]
 #[tauri::command]
-fn jam_host(server: Option<String>, password: Option<String>, name: Option<String>) -> Result<(), String> {
-    let _ = (server, password, name);
+fn remote_status() -> remote::RemoteInfo {
+    remote::info()
+}
+
+/// Phone remote: replace the link. The old one stops working right away.
+#[cfg(mobile)]
+#[tauri::command]
+async fn remote_new_link(_app: AppS, _handle: Host) -> Result<remote::RemoteInfo, String> {
+    Err("The phone remote runs on the desktop app".into())
+}
+
+/// Listen together: host a session on this network, or on a self-hosted relay
+/// when `server` is given.
+#[cfg(mobile)]
+#[tauri::command]
+async fn jam_host(_app: AppS, _server: Option<String>, _password: Option<String>, _name: Option<String>) -> Result<jam::JamInfo, String> {
     Err("Listen together runs on the desktop app".into())
 }
 
+/// Listen together: follow a host by its join code.
 #[cfg(mobile)]
 #[tauri::command]
-fn jam_join(code: String, name: Option<String>) -> Result<(), String> {
-    let _ = (code, name);
-    Err("Listen together runs on the desktop app".into())
+fn jam_join(_app: AppS, _code: String, _name: Option<String>) -> jam::JamInfo {
+    jam::info()
 }
 
 #[cfg(mobile)]
 #[tauri::command]
-fn jam_leave() {}
-
-#[cfg(mobile)]
-#[tauri::command]
-fn jam_status() -> serde_json::Value {
-    serde_json::json!({ "mode": "off", "code": null, "guests": 0, "following": null, "rtt_ms": null, "error": null })
+fn jam_leave() {
+    // No-op on mobile
 }
 
 #[cfg(mobile)]
 #[tauri::command]
-fn jam_add(track: Track) -> Result<(), String> {
-    let _ = track;
+fn jam_status() -> jam::JamInfo {
+    jam::info()
+}
+
+/// Guest: add a song to the host's queue.
+#[cfg(mobile)]
+#[tauri::command]
+async fn jam_add(_app: AppS, _track: Track) -> Result<(), String> {
     Err("Listen together runs on the desktop app".into())
 }
 
@@ -3754,12 +3765,12 @@ pub(crate) fn start_core(app: Arc<App>, handle: Host, cold_play: Option<String>)
     }
 }
 
-#[cfg_attr(mobile, tauri::mobile_entry_point)]
 /// The bundled Tauri context (config + frontend assets), built once.
 fn context() -> tauri::Context<tauri::Wry> {
     tauri::generate_context!()
 }
 
+#[cfg_attr(mobile, tauri::mobile_entry_point)]
 pub fn run() {
     #[cfg(target_os = "android")]
     init_android_dirs();

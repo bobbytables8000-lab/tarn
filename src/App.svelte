@@ -3217,7 +3217,7 @@
         </div>
       {/if}
     </div>
-    {#if !acctTop}
+    {#if !acctTop || isPhone}
     <div class="side-foot">
       <div class="acct-row">
         {#if auth.signed_in}
