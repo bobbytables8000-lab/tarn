@@ -10,6 +10,8 @@ git clone --depth 1 https://github.com/rexsystems/tarn && cd tarn/server && dock
 
 The server listens on `127.0.0.1:47821`. Point your own tunnel or reverse proxy (Cloudflare Tunnel, Caddy, nginx...) at `http://127.0.0.1:47821` for HTTPS. Check with `curl http://127.0.0.1:47821/healthz` (answers `ok`). Set `TARN_JAM_PASSWORD=...` in front of the command to require a password for hosting.
 
+Azalea, another app from RexSystems, uses the same port by default when its "AI tools (MCP)" setting is on. Change the relay's port if both run on the same computer. Put `TARN_JAM_PORT=47822` in a `.env` file next to `docker-compose.yml`, run `docker compose up -d`, and use the new port in your tunnel or proxy.
+
 `restart: unless-stopped` keeps it running across crashes and reboots. Update: `git pull && docker compose up -d --build`. Stop: `docker compose down`.
 
 ## Direct on a port (no Docker)
@@ -20,7 +22,7 @@ On a fresh Linux VPS with Rust installed:
 git clone --depth 1 https://github.com/rexsystems/tarn && cd tarn/server && sudo ./install.sh
 ```
 
-It builds the binary and installs a locked-down systemd service (`tarn-jam`, own user, no privileges, no filesystem access). Set `TARN_JAM_BIND=127.0.0.1:47821` and `TARN_JAM_TRUST_PROXY=1` in `/etc/tarn-jam/env` when it sits behind a tunnel. Logs: `journalctl -u tarn-jam -f`. Update by pulling and running the script again.
+It builds the binary and installs a locked-down systemd service (`tarn-jam`, own user, no privileges, no filesystem access). It listens on `127.0.0.1:47821` and expects a tunnel or proxy in front. To change the port, edit `TARN_JAM_BIND` in `/etc/tarn-jam/env` and run `sudo systemctl restart tarn-jam`; running the script again keeps your file. Logs: `journalctl -u tarn-jam -f`. Update by pulling and running the script again.
 
 Quick manual run, no service: `cargo build --release && ./target/release/tarn-jam-server` (port 47821).
 
@@ -56,7 +58,8 @@ It listens on plain HTTP (`0.0.0.0:47821`), so put a TLS proxy or tunnel in fron
 | `TARN_JAM_PASSWORD` | *(none)* | Required to **host**. Guests only need the join code. Set it on any public server. |
 | `TARN_JAM_MAX_ROOMS` | `1000` | Maximum simultaneous rooms. |
 | `TARN_JAM_MAX_ROOMS_PER_IP` | `3` | Open rooms one IP may host at once. |
-| `TARN_JAM_BIND` | `0.0.0.0:47821` | Listen address. |
+| `TARN_JAM_BIND` | `0.0.0.0:47821` | Listen address. With Docker Compose, use `TARN_JAM_PORT` instead. |
+| `TARN_JAM_PORT` | `47821` | Docker Compose only: the port on your computer. |
 | `TARN_JAM_TRUST_PROXY` | `0` (`1` in compose) | Read the client IP from `X-Forwarded-For`. Only enable behind your own proxy. |
 
 ## Security
