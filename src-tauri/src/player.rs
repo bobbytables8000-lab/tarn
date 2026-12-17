@@ -808,6 +808,10 @@ impl Player {
         if !self.xf_on.load(Ordering::Relaxed) {
             return false;
         }
+        // Talk is never blended: a podcast episode starts and ends clean.
+        if to.is_episode || from.is_some_and(|f| f.is_episode) {
+            return false;
+        }
         if manual && !self.xf_manual.load(Ordering::Relaxed) {
             return false;
         }

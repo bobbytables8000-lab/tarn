@@ -197,7 +197,8 @@ fn song_key(t: &Track) -> String {
 /// Choose what autoplay appends from the raw candidates: no songs already in
 /// the queue, none heard lately (unless there's nothing else), no duplicate
 /// uploads of the same song, at most [`PER_ARTIST`] per artist, artists
-/// spread out. At most `max` tracks.
+/// spread out. Never a podcast episode: autoplay keeps the music going.
+/// At most `max` tracks.
 pub fn pick_autoplay(cands: Vec<Track>, queue: &[Track], max: usize) -> Vec<Track> {
     let in_queue: HashSet<&str> = queue.iter().map(|t| t.id.as_str()).collect();
     let queue_songs: HashSet<String> = queue.iter().map(song_key).collect();
@@ -207,7 +208,7 @@ pub fn pick_autoplay(cands: Vec<Track>, queue: &[Track], max: usize) -> Vec<Trac
     let mut fresh = Vec::new();
     let mut heard_before = Vec::new();
     for t in cands {
-        if t.id.is_empty() || in_queue.contains(t.id.as_str()) || !seen_ids.insert(t.id.clone()) {
+        if t.is_episode || t.id.is_empty() || in_queue.contains(t.id.as_str()) || !seen_ids.insert(t.id.clone()) {
             continue;
         }
         let sk = song_key(&t);
@@ -300,5 +301,16 @@ mod tests {
         assert!(out.iter().all(|t| t.id != "q1"));
         assert!(out.iter().filter(|t| artist_key(t) == "UCa").count() <= PER_ARTIST);
         assert!(out.iter().any(|t| t.id == "b0"));
+    }
+
+    #[test]
+    fn autoplay_never_picks_episodes() {
+        let queue = vec![tr("q1", "x")];
+        let mut ep = tr("e0", "pod");
+        ep.is_episode = true;
+        let cands = vec![ep, tr("s0", "a"), tr("s1", "b")];
+        let out = pick_autoplay(cands, &queue, 25);
+        assert!(out.iter().all(|t| !t.is_episode));
+        assert!(out.iter().any(|t| t.id == "s0"));
     }
 }

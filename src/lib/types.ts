@@ -8,6 +8,8 @@ export interface Track {
   duration: number | null;
   cover: string | null;
   is_video: boolean;
+  /** A podcast episode: kept out of autoplay, radio, stats and scrobbling. */
+  is_episode?: boolean;
 }
 
 export interface ArtistCard {
@@ -93,6 +95,9 @@ export interface SearchResults {
   artists: ArtistCard[];
   playlists: PlaylistCard[];
   community: PlaylistCard[];
+  /** Podcast shows (`MPSP…` ids) and episodes, for a Podcasts tab. */
+  podcasts?: PlaylistCard[];
+  episodes?: Track[];
 }
 
 export interface ArtistPage {

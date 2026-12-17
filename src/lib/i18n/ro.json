@@ -743,5 +743,9 @@
   "Telegram now playing": "Piesa curentă pe Telegram",
   "Keeps one message with the current song in a chat where your bot can post": "Ține un singur mesaj cu piesa curentă într-un chat unde botul tău poate scrie",
   "Load from Spotify": "Încarcă din Spotify",
-  "Reading the Spotify playlist…": "Se citește playlistul Spotify…"
+  "Reading the Spotify playlist…": "Se citește playlistul Spotify…",
+  "Podcasts": "Podcasturi",
+  "Shows": "Emisiuni",
+  "Episodes": "Episoade",
+  "No podcasts found": "N-am găsit niciun podcast"
 }

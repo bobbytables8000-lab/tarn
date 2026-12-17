@@ -15,7 +15,7 @@ use crate::pages::tracktable::TableOpts;
 use crate::theme::{hex, Theme};
 use crate::ui::{self, icon, BtnStyle, CoverOpts};
 
-const TABS: [(SearchTab, &str); 7] = [
+const TABS: [(SearchTab, &str); 8] = [
     (SearchTab::Top, "Top"),
     (SearchTab::Songs, "Songs"),
     (SearchTab::Videos, "Videos"),
@@ -23,6 +23,7 @@ const TABS: [(SearchTab, &str); 7] = [
     (SearchTab::Artists, "Artists"),
     (SearchTab::Playlists, "Playlists"),
     (SearchTab::Community, "Community"),
+    (SearchTab::Podcasts, "Podcasts"),
 ];
 
 pub fn song_table(id: &str) -> TableOpts {
@@ -158,6 +159,27 @@ impl Tarn {
         if tab == SearchTab::Community {
             let cards = self.playlist_cards("scm", &res.community, &t, cx);
             col = col.child(self.plain_row("search-community", cards));
+        }
+        // ---- podcasts: only on their own tab, never mixed into music
+        if tab == SearchTab::Podcasts {
+            if res.podcasts.is_empty() && res.episodes.is_empty() {
+                col = col.child(ui::txt(14., 20., 400., t.text_2).py(px(28.)).px(px(4.)).child(tr("No podcasts found")));
+            }
+            if !res.podcasts.is_empty() {
+                col = col.child(div().mb(px(12.)).child(ui::spaced(tr("Shows"), 22., 28., 650., t.text, -0.02, cx)));
+                let cards = self.playlist_cards("spod", &res.podcasts, &t, cx);
+                col = col.child(self.plain_row("search-podcasts", cards));
+            }
+            if !res.episodes.is_empty() {
+                col = col.child(head("Episodes", cx));
+                let mut o = song_table(&format!("search-episodes-{}", self.search_q));
+                // The album column would hold the release date: leave it out.
+                o.show_album = false;
+                // Play the episode (and the ones listed after it), with no
+                // song radio queued behind.
+                o.on_play = Rc::new(|this: &mut Tarn, i, list: Vec<Track>, cx| this.play_tracks(&list, i, None, cx));
+                col = col.child(self.render_tracks(&res.episodes, o, cx));
+            }
         }
         col.into_any_element()
     }

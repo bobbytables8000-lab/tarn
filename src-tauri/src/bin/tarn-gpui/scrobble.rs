@@ -227,7 +227,8 @@ impl Scrobbler {
         if !lfm && !lb {
             return;
         }
-        let Some(track) = track.filter(|t| !t.id.is_empty() && !t.title.is_empty()) else { return };
+        // Last.fm and ListenBrainz are for music: podcast episodes are not sent.
+        let Some(track) = track.filter(|t| !t.id.is_empty() && !t.title.is_empty() && !t.is_episode) else { return };
         let new_track = self.id.as_deref() != Some(track.id.as_str());
         let restarted = !new_track && self.sent && position + 5. < self.last_pos && position < 5.;
         if new_track || restarted {

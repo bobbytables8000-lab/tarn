@@ -84,7 +84,8 @@ impl Tarn {
             col = col.child(ui::txt(14., 20., 400., t.text_2).py(px(28.)).px(px(4.)).child(format!("No songs match “{}”", self.filter_q)));
         }
         let mut o = play_table(&format!("col-{}", c.id));
-        o.show_album = c.kind == "playlist";
+        // A podcast's episodes keep their release date there, not an album.
+        o.show_album = c.kind == "playlist" && c.album_type.as_deref() != Some("Podcast");
         o.sortable = true;
         o.sort_id = c.id.clone();
         o.fallback_cover = c.cover.clone();

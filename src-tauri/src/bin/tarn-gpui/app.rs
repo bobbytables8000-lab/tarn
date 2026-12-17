@@ -106,6 +106,7 @@ pub enum SearchTab {
     Artists,
     Playlists,
     Community,
+    Podcasts,
 }
 
 #[derive(Clone)]

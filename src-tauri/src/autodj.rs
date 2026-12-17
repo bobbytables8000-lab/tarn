@@ -134,6 +134,11 @@ pub fn start(app: Arc<crate::App>) {
                 continue;
             }
             let end = queue.len().min(start + WINDOW);
+            // Episodes keep their order: never shuffled by tempo, and never
+            // downloaded early just to measure a beat they don't have.
+            if queue[index..end].iter().any(|t| t.is_episode) {
+                continue;
+            }
             let ids: Vec<String> = queue[start..end].iter().map(|t| t.id.clone()).collect();
             let mut fp = ids.clone();
             fp.sort();

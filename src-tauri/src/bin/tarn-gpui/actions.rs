@@ -20,6 +20,7 @@ pub fn item_to_track(it: &ShelfItem) -> Track {
         duration: it.duration,
         cover: it.cover.clone(),
         is_video: it.is_video || it.kind == "video",
+        is_episode: it.is_episode,
         ..Default::default()
     }
 }

@@ -281,6 +281,7 @@ impl InnerTube {
                 }),
                 cover: thumb_of(&val["thumbnail"]),
                 is_video: false,
+                is_episode: is_episode_json(val),
             });
         });
         Ok(dedup_tracks(out))
@@ -1132,6 +1133,7 @@ fn parse_two_row(r: &Value) -> Option<ShelfItem> {
         Some("MUSIC_PAGE_TYPE_PLAYLIST")
             | Some("MUSIC_PAGE_TYPE_ALBUM")
             | Some("MUSIC_PAGE_TYPE_ARTIST")
+            | Some(PODCAST_SHOW_PAGE)
     ) && r
         .get("navigationEndpoint")
         .is_some_and(|n| n.get("browseEndpoint").is_some())
@@ -1153,6 +1155,9 @@ fn parse_two_row(r: &Value) -> Option<ShelfItem> {
             "track"
         };
         (k, vid)
+    } else if let Some(show) = podcast_show_id(page.as_deref(), browse_id.as_deref()) {
+        // A podcast opens as one: its `MPSP…` id routes to the podcast page.
+        ("playlist", show)
     } else if page.as_deref() == Some("MUSIC_PAGE_TYPE_ARTIST")
         || browse_id
             .as_deref()
@@ -1223,6 +1228,7 @@ fn parse_two_row(r: &Value) -> Option<ShelfItem> {
         browse_id,
         params,
         is_video: kind == "video",
+        is_episode: video_id.is_some() && is_episode_json(r),
         ..Default::default()
     })
 }
@@ -1252,7 +1258,11 @@ fn parse_responsive(r: &Value) -> Option<ShelfItem> {
     let (artists, artist_ids) = artists_of(r);
     let duration = duration_of(r);
     if let Some(vid) = video_id {
-        let artists = if artists.is_empty() {
+        let is_episode = is_episode_json(r);
+        let artists = if is_episode {
+            // The "artist" of an episode is its show, which is not a channel.
+            episode_show_of(r).map(|(name, _)| vec![name]).unwrap_or_default()
+        } else if artists.is_empty() {
             subtitle
                 .as_ref()
                 .map(|s| {
@@ -1275,17 +1285,21 @@ fn parse_responsive(r: &Value) -> Option<ShelfItem> {
             subtitle,
             cover,
             artists,
-            artist_ids,
             album,
             duration,
             playlist_id: playlist_id_of(r),
             browse_id,
             params,
+            is_episode,
+            artist_ids: if is_episode { Vec::new() } else { artist_ids },
             ..Default::default()
         });
     }
     // artist / album / playlist row
-    let (kind, id) = if page.as_deref() == Some("MUSIC_PAGE_TYPE_ARTIST")
+    let own_browse = r.pointer("/navigationEndpoint/browseEndpoint/browseId").and_then(|x| x.as_str());
+    let (kind, id) = if let Some(show) = podcast_show_id(None, own_browse) {
+        ("playlist", show)
+    } else if page.as_deref() == Some("MUSIC_PAGE_TYPE_ARTIST")
         || browse_id.as_deref().is_some_and(|s| s.starts_with("UC"))
     {
         ("artist", browse_id.clone().unwrap_or_default())
@@ -1680,6 +1694,166 @@ fn plays_as_video(v: &Value, video_id: &str) -> bool {
         kind.as_deref(),
         Some(k) if k.starts_with("MUSIC_VIDEO_TYPE_") && k != "MUSIC_VIDEO_TYPE_ATV" && k != "MUSIC_VIDEO_TYPE_PODCAST_EPISODE"
     )
+}
+
+const EPISODE_VIDEO_TYPE: &str = "MUSIC_VIDEO_TYPE_PODCAST_EPISODE";
+const EPISODE_PAGE: &str = "MUSIC_PAGE_TYPE_NON_MUSIC_AUDIO_TRACK_PAGE";
+const PODCAST_SHOW_PAGE: &str = "MUSIC_PAGE_TYPE_PODCAST_SHOW_DETAIL_PAGE";
+/// Search params of the web client's "Podcasts" and "Episodes" chips
+/// (rustypipe has filters for neither).
+const SEARCH_PODCASTS: &str = "EgWKAQJQAWoQEAMQBBAJEAoQBRAREBAQFQ%3D%3D";
+const SEARCH_EPISODES: &str = "EgWKAQJIAWoQEAMQBBAJEAoQBRAREBAQFQ%3D%3D";
+
+/// True when a renderer plays a podcast episode: its video type says so, or
+/// it links to an episode page or to the show it belongs to. A song's row
+/// never carries any of these.
+pub(crate) fn is_episode_json(r: &Value) -> bool {
+    let mut hit = false;
+    walk(r, &mut |key, val| {
+        if hit {
+            return;
+        }
+        hit = match key {
+            "musicVideoType" => val.as_str() == Some(EPISODE_VIDEO_TYPE),
+            "pageType" => matches!(val.as_str(), Some(EPISODE_PAGE) | Some(PODCAST_SHOW_PAGE)),
+            "browseId" => val.as_str().is_some_and(|s| s.starts_with("MPED") || s.starts_with("MPSP")),
+            _ => false,
+        };
+    });
+    hit
+}
+
+/// The `MPSP…` id a card opens when it is a podcast show.
+fn podcast_show_id(page: Option<&str>, browse_id: Option<&str>) -> Option<String> {
+    let b = browse_id.filter(|b| b.len() > 4)?;
+    (b.starts_with("MPSP") || page == Some(PODCAST_SHOW_PAGE)).then(|| b.to_string())
+}
+
+/// Show name and `MPSP…` id an episode row links to.
+fn episode_show_of(r: &Value) -> Option<(String, String)> {
+    let mut out = None;
+    walk(r, &mut |key, val| {
+        if out.is_some() || key != "runs" {
+            return;
+        }
+        for run in val.as_array().into_iter().flatten() {
+            let Some(id) = run.pointer("/navigationEndpoint/browseEndpoint/browseId").and_then(|x| x.as_str()) else {
+                continue;
+            };
+            let name = run["text"].as_str().unwrap_or("").trim();
+            if id.starts_with("MPSP") && !name.is_empty() {
+                out = Some((name.to_string(), id.to_string()));
+                return;
+            }
+        }
+    });
+    out
+}
+
+/// "1 hr 5 min", "54 min", "45 sec", "1 h 2 min", "2 ore 3 min" or "1:02:03"
+/// as seconds. YouTube Music writes episode lengths in words.
+pub(crate) fn parse_human_duration(s: &str) -> Option<u32> {
+    if let Some(d) = parse_mmss(s) {
+        return Some(d);
+    }
+    let mut total = 0u32;
+    let mut any = false;
+    let mut num: Option<u32> = None;
+    for tok in s.split(|c: char| c.is_whitespace() || c == ',' || c == '•') {
+        if tok.is_empty() {
+            continue;
+        }
+        let digits: String = tok.chars().take_while(|c| c.is_ascii_digit()).collect();
+        let unit: String = tok[digits.len()..].to_lowercase();
+        if !digits.is_empty() {
+            num = digits.parse().ok();
+        }
+        let Some(n) = num else { continue };
+        let mult = match unit.chars().next() {
+            Some('h') | Some('o') | Some('ч') => 3600,
+            Some('m') => 60,
+            Some('s') => 1,
+            _ => continue,
+        };
+        total += n * mult;
+        any = true;
+        num = None;
+    }
+    (any && total > 0).then_some(total)
+}
+
+/// One episode of a podcast page (`musicMultiRowListItemRenderer`).
+fn parse_episode_row(r: &Value, show: Option<&str>, show_cover: Option<&String>) -> Option<Track> {
+    let id = r
+        .pointer("/onTap/watchEndpoint/videoId")
+        .and_then(|x| x.as_str())
+        .map(str::to_string)
+        .or_else(|| video_id_of(r))?;
+    let title = yt_text(&r["title"])?;
+    // Subtitle runs: [date, " • ", length], or [length] alone.
+    let runs: Vec<String> = r
+        .pointer("/subtitle/runs")
+        .and_then(|x| x.as_array())
+        .map(|a| a.iter().filter_map(|x| x["text"].as_str()).map(|t| t.trim().to_string()).filter(|t| !t.is_empty() && t != "•").collect())
+        .unwrap_or_default();
+    let duration = runs
+        .iter()
+        .rev()
+        .find_map(|t| parse_human_duration(t))
+        .or_else(|| {
+            r.pointer("/playbackProgress/musicPlaybackProgressRenderer/durationText")
+                .and_then(yt_text)
+                .and_then(|t| parse_human_duration(&t))
+        });
+    let date = (runs.len() > 1).then(|| runs[0].clone());
+    let mut t = Track {
+        id,
+        title,
+        artists: show.map(|s| vec![s.to_string()]).unwrap_or_default(),
+        // The date stands where a song shows its album.
+        album: date,
+        duration,
+        cover: thumb_of(&r["thumbnail"]).or_else(|| show_cover.cloned()),
+        is_episode: true,
+        ..Default::default()
+    };
+    t.ensure_cover();
+    Some(t)
+}
+
+/// A podcast show card from the "Podcasts" search tab.
+fn podcast_card_of(r: &Value) -> Option<PlaylistCard> {
+    let id = r
+        .pointer("/navigationEndpoint/browseEndpoint/browseId")
+        .and_then(|x| x.as_str())
+        .filter(|s| s.starts_with("MPSP"))?
+        .to_string();
+    let item = parse_responsive(r)?;
+    // "Podcast • Author": drop the type label, keep who makes it.
+    let author = item.subtitle.as_deref().map(|s| {
+        let parts: Vec<&str> = s.split('•').map(str::trim).filter(|p| !p.is_empty()).collect();
+        if parts.len() > 1 { parts[1..].join(" • ") } else { s.trim().to_string() }
+    });
+    Some(PlaylistCard {
+        id: id.clone(),
+        name: item.title,
+        cover: item.cover,
+        subtitle: author.clone(),
+        author,
+        album_type: Some("Podcast".into()),
+        browse_id: Some(id),
+        ..Default::default()
+    })
+}
+
+fn responsive_rows(v: &Value) -> Vec<Value> {
+    let mut out = Vec::new();
+    walk(v, &mut |key, val| {
+        if key == "musicResponsiveListItemRenderer" {
+            out.push(val.clone());
+        }
+    });
+    out
 }
 
 /// Privacy from the owner's edit header of a playlist browse; only an
@@ -2379,6 +2553,120 @@ impl InnerTube {
         })
     }
 
+    /// Podcast search: shows and single episodes, from their own search tabs.
+    pub async fn search_podcasts(&self, query: &str) -> Result<(Vec<PlaylistCard>, Vec<Track>)> {
+        let (shows, eps) = tokio::join!(
+            self.post("search", json!({ "query": query, "params": SEARCH_PODCASTS })),
+            self.post("search", json!({ "query": query, "params": SEARCH_EPISODES })),
+        );
+        if let (Err(a), Err(_)) = (&shows, &eps) {
+            return Err(anyhow!("podcast search: {a}"));
+        }
+        let mut cards: Vec<PlaylistCard> = shows
+            .map(|v| responsive_rows(&v).iter().filter_map(podcast_card_of).collect())
+            .unwrap_or_default();
+        let mut seen = std::collections::HashSet::new();
+        cards.retain(|c| seen.insert(c.id.clone()));
+        let mut episodes: Vec<Track> = eps
+            .map(|v| {
+                responsive_rows(&v)
+                    .iter()
+                    .filter_map(|r| parse_responsive(r)?.as_track().map(|mut t| {
+                        // Everything on this tab is an episode, labelled or not.
+                        t.is_episode = true;
+                        t.artist_ids.clear();
+                        t
+                    }))
+                    .collect()
+            })
+            .unwrap_or_default();
+        let mut seen = std::collections::HashSet::new();
+        episodes.retain(|t| seen.insert(t.id.clone()));
+        Ok((cards, episodes))
+    }
+
+    /// A podcast show (`MPSP…`): its header and every episode, newest first.
+    pub async fn podcast_page(&self, show_id: &str) -> Result<crate::models::Collection> {
+        let browse = if show_id.starts_with("MPSP") { show_id.to_string() } else { format!("MPSP{show_id}") };
+        let v = self.browse(&browse, None).await?;
+        let mut header: Option<Value> = None;
+        walk(&v, &mut |key, val| {
+            if header.is_none() && key == "musicResponsiveHeaderRenderer" {
+                header = Some(val.clone());
+            }
+        });
+        let h = header.unwrap_or(Value::Null);
+        let name = yt_text(&h["title"]).unwrap_or_default();
+        let cover = thumb_of(&h["thumbnail"]).or_else(|| thumb_of(&h));
+        let author = yt_text(&h["straplineTextOne"]);
+        let description = h
+            .pointer("/description/musicDescriptionShelfRenderer/description")
+            .and_then(yt_text);
+        let mut tracks = Vec::new();
+        let push = |arr: &[Value], out: &mut Vec<Track>| {
+            for c in arr {
+                if let Some(r) = c.get("musicMultiRowListItemRenderer") {
+                    if let Some(t) = parse_episode_row(r, author.as_deref().or(Some(name.as_str())), cover.as_ref()) {
+                        out.push(t);
+                    }
+                }
+            }
+        };
+        let mut shelf: Option<Value> = None;
+        walk(&v, &mut |key, val| {
+            if shelf.is_none() && key == "musicShelfRenderer" {
+                shelf = Some(val.clone());
+            }
+        });
+        let empty = Vec::new();
+        let mut tok = None;
+        if let Some(sh) = &shelf {
+            let arr = sh["contents"].as_array().unwrap_or(&empty);
+            push(arr, &mut tracks);
+            tok = continuation_token_from_list(arr).or_else(|| next_continuation_data(&sh["continuations"]));
+        }
+        let mut seen_tok = std::collections::HashSet::new();
+        for _ in 0..50 {
+            let Some(t) = tok.take() else { break };
+            if !seen_tok.insert(t.clone()) {
+                break;
+            }
+            let Ok(page) = self.browse_continuation(&t).await else { break };
+            if let Some(arr) = page
+                .pointer("/onResponseReceivedActions/0/appendContinuationItemsAction/continuationItems")
+                .and_then(|x| x.as_array())
+            {
+                push(arr, &mut tracks);
+                tok = continuation_token_from_list(arr);
+            } else if let Some(c) = page.pointer("/continuationContents/musicShelfContinuation") {
+                push(c["contents"].as_array().unwrap_or(&empty), &mut tracks);
+                tok = next_continuation_data(&c["continuations"]);
+            }
+        }
+        if name.is_empty() && tracks.is_empty() {
+            return Err(anyhow!("podcast {show_id}: nothing in browse"));
+        }
+        let bare = browse.trim_start_matches("MPSP").to_string();
+        Ok(crate::models::Collection {
+            kind: "playlist".into(),
+            id: browse,
+            playlist_id: Some(bare),
+            name,
+            cover,
+            artists: Vec::new(),
+            artist_ids: Vec::new(),
+            author,
+            year: None,
+            description,
+            track_count: Some(tracks.len() as u64),
+            album_type: Some("Podcast".into()),
+            tracks,
+            related: Vec::new(),
+            owned: false,
+            saved: false,
+        })
+    }
+
     pub async fn library_browse(&self, browse_id: &str) -> Result<(Vec<Track>, Vec<PlaylistCard>, Vec<ArtistCard>)> {
         let v = self.browse(browse_id, None).await?;
         let header_count = library_header_track_count(&v);
@@ -2801,5 +3089,118 @@ mod continuation_tests {
             find_page_continuation(&v).as_deref(),
             Some("PLAYLIST_PAGE_TOKEN_LONG_ENOUGH_TO_PASS_LEN_CHECK")
         );
+    }
+}
+
+#[cfg(test)]
+mod podcast_tests {
+    use super::*;
+    use serde_json::json;
+
+    fn run(text: &str) -> Value {
+        json!({ "text": text })
+    }
+
+    #[test]
+    fn human_durations() {
+        assert_eq!(parse_human_duration("54 min"), Some(54 * 60));
+        assert_eq!(parse_human_duration("1 hr 5 min"), Some(3900));
+        assert_eq!(parse_human_duration("1 h 2 min"), Some(3720));
+        assert_eq!(parse_human_duration("2 ore 3 min"), Some(7380));
+        assert_eq!(parse_human_duration("45 sec"), Some(45));
+        assert_eq!(parse_human_duration("1:02:03"), Some(3723));
+        assert_eq!(parse_human_duration("Dec 24, 2020"), None);
+        assert_eq!(parse_human_duration(""), None);
+    }
+
+    /// An "Episodes" search row: the video type says episode and the
+    /// subtitle links the show, not an artist channel.
+    fn episode_row() -> Value {
+        json!({
+            "flexColumns": [
+                { "musicResponsiveListItemFlexColumnRenderer": { "text": { "runs": [ {
+                    "text": "Ep. 12 - Talk",
+                    "navigationEndpoint": { "watchEndpoint": { "videoId": "abcdefghijk",
+                        "watchEndpointMusicSupportedConfigs": { "watchEndpointMusicConfig": {
+                            "musicVideoType": "MUSIC_VIDEO_TYPE_PODCAST_EPISODE" } } } }
+                } ] } } },
+                { "musicResponsiveListItemFlexColumnRenderer": { "text": { "runs": [
+                    run("Episode"), run(" • "), run("Dec 24, 2020"), run(" • "),
+                    { "text": "Some Show", "navigationEndpoint": { "browseEndpoint": {
+                        "browseId": "MPSPPLshow123456",
+                        "browseEndpointContextSupportedConfigs": { "browseEndpointContextMusicConfig": {
+                            "pageType": "MUSIC_PAGE_TYPE_PODCAST_SHOW_DETAIL_PAGE" } } } } }
+                ] } } }
+            ],
+            "playlistItemData": { "videoId": "abcdefghijk" }
+        })
+    }
+
+    fn song_row() -> Value {
+        json!({
+            "flexColumns": [
+                { "musicResponsiveListItemFlexColumnRenderer": { "text": { "runs": [ run("A Song") ] } } },
+                { "musicResponsiveListItemFlexColumnRenderer": { "text": { "runs": [
+                    { "text": "An Artist", "navigationEndpoint": { "browseEndpoint": {
+                        "browseId": "UCartist000000000000000",
+                        "browseEndpointContextSupportedConfigs": { "browseEndpointContextMusicConfig": {
+                            "pageType": "MUSIC_PAGE_TYPE_ARTIST" } } } } }
+                ] } } }
+            ],
+            "playlistItemData": { "videoId": "songsong123" },
+            "overlay": { "musicItemThumbnailOverlayRenderer": { "content": { "musicPlayButtonRenderer": {
+                "playNavigationEndpoint": { "watchEndpoint": { "videoId": "songsong123",
+                    "watchEndpointMusicSupportedConfigs": { "watchEndpointMusicConfig": {
+                        "musicVideoType": "MUSIC_VIDEO_TYPE_ATV" } } } } } } } }
+        })
+    }
+
+    #[test]
+    fn episode_rows_are_marked_and_songs_are_not() {
+        let ep = parse_responsive(&episode_row()).unwrap().as_track().unwrap();
+        assert!(ep.is_episode);
+        assert_eq!(ep.id, "abcdefghijk");
+        assert_eq!(ep.artists, vec!["Some Show".to_string()]);
+        assert!(ep.artist_ids.is_empty(), "a show is not an artist page");
+
+        let song = parse_responsive(&song_row()).unwrap().as_track().unwrap();
+        assert!(!song.is_episode);
+        assert_eq!(song.artist_ids, vec!["UCartist000000000000000".to_string()]);
+    }
+
+    #[test]
+    fn show_rows_open_as_podcasts() {
+        let r = json!({
+            "flexColumns": [
+                { "musicResponsiveListItemFlexColumnRenderer": { "text": { "runs": [ run("Some Show") ] } } },
+                { "musicResponsiveListItemFlexColumnRenderer": { "text": { "runs": [ run("Podcast"), run(" • "), run("Some Network") ] } } }
+            ],
+            "navigationEndpoint": { "browseEndpoint": { "browseId": "MPSPPLshow123456",
+                "browseEndpointContextSupportedConfigs": { "browseEndpointContextMusicConfig": {
+                    "pageType": "MUSIC_PAGE_TYPE_PODCAST_SHOW_DETAIL_PAGE" } } } }
+        });
+        let item = parse_responsive(&r).unwrap();
+        assert_eq!(item.kind, "playlist");
+        assert_eq!(item.id, "MPSPPLshow123456");
+        let card = podcast_card_of(&r).unwrap();
+        assert_eq!(card.id, "MPSPPLshow123456");
+        assert_eq!(card.subtitle.as_deref(), Some("Some Network"));
+    }
+
+    #[test]
+    fn podcast_page_episode_row() {
+        let r = json!({
+            "title": { "runs": [ run("Ep. 13") ] },
+            "subtitle": { "runs": [ run("Dec 10, 2025"), run(" • "), run("1 hr 2 min") ] },
+            "onTap": { "watchEndpoint": { "videoId": "xyzxyzxyzxy" } },
+            "thumbnail": { "musicThumbnailRenderer": { "thumbnail": { "thumbnails": [
+                { "url": "https://i.ytimg.com/vi/xyzxyzxyzxy/hq.jpg", "width": 480, "height": 360 } ] } } }
+        });
+        let t = parse_episode_row(&r, Some("Some Show"), None).unwrap();
+        assert!(t.is_episode);
+        assert_eq!(t.id, "xyzxyzxyzxy");
+        assert_eq!(t.duration, Some(3720));
+        assert_eq!(t.album.as_deref(), Some("Dec 10, 2025"));
+        assert_eq!(t.artists, vec!["Some Show".to_string()]);
     }
 }

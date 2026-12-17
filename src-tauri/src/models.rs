@@ -14,6 +14,10 @@ pub struct Track {
     pub cover: Option<String>,
     #[serde(default)]
     pub is_video: bool,
+    /// A podcast episode, not a song. Kept out of everything that is about
+    /// music: autoplay, song radio, AutoMix / crossfades, stats, scrobbling.
+    #[serde(default)]
+    pub is_episode: bool,
 }
 
 impl Track {
@@ -116,6 +120,8 @@ pub struct ShelfItem {
     pub album_type: Option<String>,
     pub track_count: Option<u64>,
     pub is_video: bool,
+    #[serde(default)]
+    pub is_episode: bool,
 }
 
 impl ShelfItem {
@@ -134,6 +140,7 @@ impl ShelfItem {
                 duration: self.duration,
                 cover: self.cover.clone(),
                 is_video: self.is_video || self.kind == "video",
+                is_episode: self.is_episode,
             })
         } else {
             None
@@ -166,6 +173,12 @@ pub struct SearchResults {
     pub artists: Vec<ArtistCard>,
     pub playlists: Vec<PlaylistCard>,
     pub community: Vec<PlaylistCard>,
+    /// Podcast shows (ids are `MPSP…` browse ids) and single episodes.
+    /// Only on their own tab: they never mix into the music results.
+    #[serde(default)]
+    pub podcasts: Vec<PlaylistCard>,
+    #[serde(default)]
+    pub episodes: Vec<Track>,
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize, Default)]

@@ -294,7 +294,8 @@ impl Ytm {
         let q_artists = self.rp.query();
         let q_pl = self.rp.query();
         let q_comm = self.rp.query();
-        let (main, songs, videos, albums, artists, playlists, community) = tokio::join!(
+        let it = self.it();
+        let (main, songs, videos, albums, artists, playlists, community, pods) = tokio::join!(
             q_main.music_search_main(&q),
             q_songs.music_search_tracks(&q),
             q_videos.music_search_videos(&q),
@@ -302,15 +303,30 @@ impl Ytm {
             q_artists.music_search_artists(&q),
             q_pl.music_search_playlists(&q, false),
             q_comm.music_search_playlists(&q, true),
+            it.search_podcasts(&q),
         );
+        // Podcasts live on their own tab: a search for music never gets an
+        // episode or a show as its top result, or among songs and videos.
+        let podcasty = |i: &MusicItem| match i {
+            MusicItem::Track(t) => matches!(t.track_type, TrackType::Episode),
+            MusicItem::Playlist(p) => p.is_podcast,
+            _ => false,
+        };
         let mut top = None;
         if let Ok(m) = main {
-            if let Some(item) = m.items.items.first() {
+            if let Some(item) = m.items.items.iter().take(3).find(|i| !podcasty(i)) {
                 top = Some(music_item_to_shelf(item));
             }
         }
+        let (podcasts, episodes) = match pods {
+            Ok(p) => p,
+            Err(e) => {
+                crate::diag::log(format!("podcast search: {e}"));
+                (Vec::new(), Vec::new())
+            }
+        };
         let songs: Vec<Track> = songs
-            .map(|r| r.items.items.iter().map(track_from).collect())
+            .map(|r| r.items.items.iter().map(track_from).filter(|t| !t.is_episode).collect())
             .unwrap_or_default();
         let videos: Vec<Track> = videos
             .map(|r| {
@@ -322,6 +338,7 @@ impl Ytm {
                         tr.is_video = true;
                         tr
                     })
+                    .filter(|t| !t.is_episode)
                     .collect()
             })
             .unwrap_or_default();
@@ -374,6 +391,8 @@ impl Ytm {
             artists,
             playlists,
             community,
+            podcasts,
+            episodes,
         })
     }
 
@@ -976,6 +995,10 @@ impl Ytm {
         }
         if bare == "SE" {
             return self.episodes_collection().await;
+        }
+        // A podcast show: its own page, with episodes rather than songs.
+        if bare.starts_with("MPSP") {
+            return self.it().podcast_page(bare).await;
         }
         // Auto mixes (New Release Mix, Replay Mix, ...) are radio playlists.
         // The playlist endpoint rejects them slowly, so go straight to `next`.
@@ -2598,6 +2621,7 @@ pub fn track_from(t: &TrackItem) -> Track {
         duration: t.duration.map(normalize_duration),
         cover: best_thumb(&t.cover),
         is_video: matches!(t.track_type, TrackType::Video),
+        is_episode: matches!(t.track_type, TrackType::Episode),
     };
     track.ensure_cover();
     track
@@ -2643,10 +2667,11 @@ fn playlist_from(p: &MusicPlaylistItem) -> PlaylistCard {
         .cloned()
         .or_else(|| best_thumb(&p.thumbnail).filter(|u| usable_cover(u)));
     PlaylistCard {
-        id: p.id.clone(),
+        id: podcast_id(p),
         name: p.name.clone(),
         cover,
         covers,
+        album_type: p.is_podcast.then(|| "Podcast".to_string()),
         track_count: p.track_count,
         subtitle: p.channel.as_ref().map(|c| c.name.clone()),
         author: p.channel.as_ref().map(|c| c.name.clone()),
@@ -2688,7 +2713,17 @@ fn track_item(t: &TrackItem) -> ShelfItem {
         album_id: tr.album_id,
         duration: tr.duration,
         is_video: tr.is_video,
+        is_episode: tr.is_episode,
         ..Default::default()
+    }
+}
+
+/// Podcast shows open through their `MPSP…` id (see `Ytm::playlist`).
+fn podcast_id(p: &MusicPlaylistItem) -> String {
+    if p.is_podcast && !p.id.starts_with("MPSP") {
+        format!("MPSP{}", p.id)
+    } else {
+        p.id.clone()
     }
 }
 
@@ -2705,7 +2740,7 @@ fn artist_item(a: &ArtistItem) -> ShelfItem {
 fn playlist_item(p: &MusicPlaylistItem) -> ShelfItem {
     ShelfItem {
         kind: "playlist".into(),
-        id: p.id.clone(),
+        id: podcast_id(p),
         title: p.name.clone(),
         subtitle: p.channel.as_ref().map(|c| c.name.clone()),
         cover: best_thumb(&p.thumbnail),

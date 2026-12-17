@@ -130,7 +130,8 @@ impl Stats {
 }
 
 fn finish(c: &Current) -> Option<Listen> {
-    let t = c.track.as_ref()?;
+    // Listening stats are about music: podcast episodes don't count.
+    let t = c.track.as_ref().filter(|t| !t.is_episode)?;
     let need = if c.duration > 1.0 {
         MIN_SECS.min(c.duration / 2.0)
     } else {
@@ -242,6 +243,21 @@ mod tests {
         s.extend(play("a", 0.0, 60.0));
         let l = run(&s);
         assert_eq!(l.len(), 2);
+    }
+
+    #[test]
+    fn episodes_do_not_count() {
+        let mut c = Current::default();
+        let mut ep = st("ep", 0.0, true);
+        if let Some(t) = ep.track.as_mut() {
+            t.is_episode = true;
+        }
+        observe(&mut c, &ep, 0);
+        for i in 1..=60 {
+            ep.position = i as f64;
+            observe(&mut c, &ep, 0);
+        }
+        assert!(finish(&c).is_none());
     }
 
     #[test]

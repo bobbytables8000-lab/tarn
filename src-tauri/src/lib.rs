@@ -26,6 +26,7 @@ mod login;
 mod mix;
 mod transition;
 mod stats;
+mod episodes;
 pub mod netstats;
 mod smart;
 pub mod host;
@@ -1133,7 +1134,11 @@ async fn get_related(app: AppS, id: String) -> Result<Related, String> {
 async fn start_radio(app: AppS, id: String) -> Result<(), String> {
     let snap = app.player.snapshot();
     let seed = snap.track.clone().filter(|t| t.id == id);
-    let tracks = app.ytm.radio(&id).await.map_err(|e| e.to_string())?;
+    let mut tracks = app.ytm.radio(&id).await.map_err(|e| e.to_string())?;
+    // A song's radio is music only; an episode's may hold other episodes.
+    if !seed.as_ref().is_some_and(|t| t.is_episode) {
+        tracks.retain(|t| !t.is_episode || t.id == id);
+    }
     let tracks = crate::ytm::seed_first(tracks, seed, &id);
     if tracks.is_empty() {
         return Err("No radio tracks".into());
@@ -1162,6 +1167,10 @@ async fn play_song_radio(
 ) -> Result<(), String> {
     let seed = track.clone();
     start_playback(&app, track, vec![seed.clone()], 0).await?;
+    // A podcast episode plays on its own: no song radio queued behind it.
+    if seed.is_episode {
+        return Ok(());
+    }
     let app = app.inner().clone();
     tauri::async_runtime::spawn(async move {
         let radio = match app.ytm.radio(&seed.id).await {
@@ -1287,6 +1296,12 @@ pub(crate) async fn start_playback_at(
     }
     let mut track = track;
     track.ensure_cover();
+    // A podcast episode picks up where it was left.
+    let start = if start <= 0.0 && track.is_episode {
+        episodes::resume_at(app.store.data_dir(), &track.id).unwrap_or(0.0)
+    } else {
+        start
+    };
     let cover = track.cover.clone();
     let snap = app.player.snapshot();
     let same = snap
@@ -1570,6 +1585,11 @@ async fn fetch_autoplay_more(
         .filter(|t| t.id == seed_id)
         .or_else(|| queue.iter().find(|t| t.id == seed_id))
         .cloned();
+    // After a podcast episode, autoplay stops instead of guessing at music
+    // (or more talk) from it.
+    if seed_track.as_ref().is_some_and(|t| t.is_episode) {
+        return Vec::new();
+    }
     let mut pool: Vec<Track> = Vec::new();
     match ytm.radio_continue().await {
         Ok(m) => pool.extend(m),
@@ -1618,6 +1638,8 @@ fn prefetch_ahead(app: &App, queue: &[Track], index: usize) {
         .iter()
         .skip(index + 1)
         .take(3)
+        // An hour of talk is not worth downloading before it's asked for.
+        .filter(|t| !t.is_episode)
         .map(|t| t.id.clone())
         .filter(|id| !id.is_empty())
         .collect();
@@ -2094,6 +2116,10 @@ pub(crate) async fn advance(app: &App, user: bool) -> Result<(), String> {
             let Some(id) = id else {
                 return Ok(());
             };
+            // An episode ended the queue: stop there, quietly.
+            if queue.get(index).is_some_and(|t| t.is_episode) {
+                return Ok(());
+            }
             let more = fetch_autoplay_more(&app.ytm, &app.player, &id).await;
             if more.is_empty() {
                 eprintln!("autoplay: no similar tracks for {id}");
@@ -3387,7 +3413,8 @@ fn sponsorblock_tick(app: &Arc<App>, handle: &Host) {
     }
     let st = app.player.snapshot();
     let Some(track) = st.track.as_ref() else { return };
-    if !st.playing || st.loading {
+    // "music_offtopic" segments are about music videos, not podcasts.
+    if !st.playing || st.loading || track.is_episode {
         return;
     }
     match app.sponsorblock.check(&app.http, &track.id, st.position, st.duration) {
@@ -3464,6 +3491,7 @@ fn emit_loop(handle: Host, app: Arc<App>) {
             }
             let mut st = app.player.snapshot();
             app.stats.tick(&st);
+            episodes::tick(app.store.data_dir(), &st);
             // Keep the on-disk account in step (sign-in, sign-out, name fill).
             if app.session_ready.load(std::sync::atomic::Ordering::Relaxed) {
                 let a = app.auth.lock().clone();
@@ -4020,6 +4048,7 @@ pub fn run() {
                     persist::save(handle);
                     if let Some(app) = handle.try_state::<Arc<App>>() {
                         app.stats.flush();
+                        episodes::flush(app.store.data_dir());
                     }
                 }
                 // macOS: clicking the Dock icon brings a hidden window back.
