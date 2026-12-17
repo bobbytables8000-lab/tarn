@@ -12,7 +12,7 @@ A fast, self-contained player for Linux, Windows and macOS. Sign in with Google,
 [![Platforms](https://img.shields.io/badge/Linux%20%C2%B7%20Windows%20%C2%B7%20macOS-e0a45a?labelColor=181715)](https://github.com/rexsystems/tarn/releases/latest)
 [![Built with](https://img.shields.io/badge/Rust%20%C2%B7%20GPUI-e0a45a?labelColor=181715)](#build-from-source)
 
-[**Download**](https://github.com/rexsystems/tarn/releases/latest) · [Features](#features) · [Build from source](#build-from-source)
+[**Download**](https://github.com/rexsystems/tarn/releases/latest) · [Website](https://tarn.rexsystems.me) · [Features](#features) · [Build from source](#build-from-source)
 
 <br>
 
@@ -24,7 +24,7 @@ A fast, self-contained player for Linux, Windows and macOS. Sign in with Google,
 
 ## Why Tarn
 
-- **Nothing else to install.** Audio is decoded inside the app, and a current yt-dlp is bundled and kept up to date. No ffmpeg, no extra tools.
+- **Nothing else to install.** Audio is decoded inside the app, and Tarn downloads yt-dlp itself and keeps it up to date. You don't need ffmpeg or other tools.
 - **Works with or without an account.** Play without signing in, or sign in to get your library, likes and playlists.
 - **Picks up where you left off.** The track and position, queue, volume, shuffle and repeat, the page you were on, and the window itself all come back on launch.
 - **Light and quick.** The desktop app is Rust, drawn natively with GPUI. No bundled browser, no webview.
@@ -35,33 +35,48 @@ A fast, self-contained player for Linux, Windows and macOS. Sign in with Google,
 
 ## Features
 
-**Playback**
-- Crossfade, shuffle, repeat and a queue you can reorder.
-- Seek bar with a time preview.
-- Built-in equalizer.
-- Sleep timer.
+### Playback and mixing
 
-**Fullscreen player**
-- Big cover art over a blurred backdrop that follows the track.
-- Synced lyrics when they are available, with the queue ("Up next") beside them.
+- AutoMix blends each song into the next on the beat, with a Normal and a DJ style. Or set the crossfade yourself: length, curves, filter sweeps and tempo matching
+- Auto-DJ reorders the queue by tempo and, if you want, by musical key
+- A queue you can search, reorder and save as a playlist
+- Speed control with nightcore and slowed + reverb presets, a five-band equalizer and volume normalization
+- A-B loop (press <kbd>B</kbd> at the start, again at the end), waveform seek bar, sleep timer
+- Skip talking and credits in music videos with SponsorBlock (off by default)
+- Pick the output device, or let Tarn switch when headphones connect
 
-**Your library**
-- Liked songs, playlists, albums and artists once you sign in.
-- Playlists and liked songs open instantly, even the big ones.
-- Offline downloads, so playback keeps working without a connection.
+### Lyrics and fullscreen
 
-**Everywhere on your desktop**
-- Tray mini player.
-- Configurable keyboard shortcuts, plus global hotkeys that work when Tarn is in the background.
-- Media keys and desktop media controls on Linux (MPRIS).
-- Discord Rich Presence and scrobbling.
-- Listening stats.
+- Synced lyrics from YouTube Music and [LRCLIB](https://lrclib.net), filled in letter by letter as they are sung
+- No synced lyrics for a song? Tarn can make them on your computer with Whisper, after a one-time model download of 57 to 547 MB. Not available on Windows ARM64 or on processors without AVX2
+- Fullscreen player with eight lyric styles, a visualizer and the song's music video in the background
 
-**Listen along**
-- Play the same music in sync with friends, on your Wi-Fi or over the internet. Host your own tiny relay with [one command](#self-hosted-listen-along-server) so nothing depends on anyone else's server.
+### Library, downloads and stats
 
-**Updates**
-- Packaged builds check for signed updates on their own. You can also press "Check for updates" in Settings.
+- Your liked songs, playlists, albums and artists once you sign in. Create, edit and reorder playlists, change who can see them and remove duplicates
+- Smart playlists that fill themselves from your likes, downloads and history, with rules for tempo, length, artist and play count
+- Import a playlist from a public Spotify link or a pasted list of songs, and export one as CSV
+- Podcasts: search for shows and episodes, and pick up an episode where you stopped. Episodes stay out of autoplay, crossfades, stats and scrobbling
+- Offline downloads, and export to tagged MP3 files in your Music folder
+- Listening stats and a yearly Wrapped, kept on your computer
+
+### On your desktop
+
+- Mini player, tray icon, media keys, and keyboard shortcuts you can change, including global hotkeys
+- Control a running Tarn from a terminal or a script: `tarn --play-pause`, `--pause`, `--resume`, `--next` and `--prev`
+- Dark, light and OLED black themes, with an accent colour that follows the cover or stays fixed
+- English and Romanian interface
+- A hidden party mode
+
+### With other people and devices
+
+- Listen along: play the same music in sync with friends, on your Wi-Fi or over the internet. You can host the relay yourself with [one command](#self-hosted-listen-along-server)
+- Phone remote: scan a QR code and control Tarn from your phone's browser on the same Wi-Fi
+- Discord Rich Presence, and scrobbling to Last.fm and ListenBrainz
+- Now playing page for OBS, Home Assistant controls, and the current song as your Slack status or in a Telegram message
+- Lights that pulse with the bass through OpenRGB or WLED, and vibration on devices connected to Intiface Central
+
+Packaged builds check for signed updates on their own. You can also press "Check for updates" in Settings.
 
 ## Install
 
@@ -75,7 +90,7 @@ Grab the latest build from the [releases page](https://github.com/rexsystems/tar
 | **Android** | APK, when the release includes one (early build) |
 | **iOS** | Unsigned IPA for sideloading, when the release includes one |
 
-> **macOS:** the app is not notarized yet. The first time, right-click it and choose **Open**.
+> **macOS:** the app is not notarized yet. The first time, right-click it and choose **Open**. If macOS still blocks it, allow it in **System Settings → Privacy & Security**.
 
 ## Tarn in the browser (Tarn Server)
 
@@ -102,14 +117,14 @@ Then in Tarn open **Settings → Listen together**, pick the server (or use the 
 
 ## Build from source
 
-The desktop app is the GPUI app in `src-tauri/src/bin/tarn-gpui/`. You need Rust 1.95 or newer, Node.js 20 or newer and [pnpm](https://pnpm.io) 12. On Linux you also need these system libraries:
+The desktop app is the GPUI app in `src-tauri/src/bin/tarn-gpui/`. You need Rust 1.95 or newer, Node.js 22 (22.12 or newer) or 24, [pnpm](https://pnpm.io) 12, CMake and a C++ compiler. [CONTRIBUTING.md](CONTRIBUTING.md) lists what that means on Windows and macOS. On Linux, install these packages:
 
 ```sh
 # Fedora
-sudo dnf install webkit2gtk4.1-devel gtk3-devel libappindicator-gtk3-devel librsvg2-devel openssl-devel alsa-lib-devel dbus-devel pkgconf-pkg-config libxkbcommon-devel libxkbcommon-x11-devel libX11-devel libxcb-devel wayland-devel wayland-protocols-devel vulkan-loader-devel mesa-libEGL-devel fontconfig-devel freetype-devel nasm
+sudo dnf install gcc-c++ cmake webkit2gtk4.1-devel gtk3-devel libappindicator-gtk3-devel librsvg2-devel openssl-devel alsa-lib-devel dbus-devel pkgconf-pkg-config libxkbcommon-devel libxkbcommon-x11-devel libX11-devel libxcb-devel wayland-devel wayland-protocols-devel vulkan-loader-devel mesa-libEGL-devel fontconfig-devel freetype-devel nasm
 
 # Debian / Ubuntu
-sudo apt install libwebkit2gtk-4.1-dev libgtk-3-dev libayatana-appindicator3-dev librsvg2-dev libssl-dev libasound2-dev libdbus-1-dev pkg-config libxkbcommon-dev libxkbcommon-x11-dev libx11-xcb-dev libxcb-xkb-dev libwayland-dev wayland-protocols libvulkan-dev libegl-dev libfontconfig-dev libfreetype-dev nasm
+sudo apt install build-essential cmake libwebkit2gtk-4.1-dev libgtk-3-dev libayatana-appindicator3-dev librsvg2-dev libssl-dev libasound2-dev libdbus-1-dev pkg-config libxkbcommon-dev libxkbcommon-x11-dev libx11-xcb-dev libxcb-xkb-dev libwayland-dev wayland-protocols libvulkan-dev libegl-dev libfontconfig-dev libfreetype-dev nasm
 ```
 
 Then:
@@ -121,9 +136,7 @@ cd src-tauri
 cargo run --release --features native --bin tarn-gpui
 ```
 
-Installers are made the way the release workflow makes them: `node .github/use-gpui-desktop.mjs` points the `tarn` binary at the GPUI app (it edits `Cargo.toml` and moves files, so use a throwaway checkout), then `pnpm run tauri build --features native` puts the packages in `src-tauri/target/release/bundle/`. On Linux that step also needs `patchelf`.
-
-The Android and iOS apps are still the Tauri app with the Svelte UI: `pnpm exec tauri android build` or `pnpm exec tauri ios build`.
+[CONTRIBUTING.md](CONTRIBUTING.md) also covers installers, the Android and iOS apps and the two servers.
 
 Tarn downloads an official [yt-dlp](https://github.com/yt-dlp/yt-dlp) the first time it needs one and keeps it up to date. End users don't need to install it.
 
@@ -138,11 +151,11 @@ Tarn downloads an official [yt-dlp](https://github.com/yt-dlp/yt-dlp) the first 
 | `site/` | The static website, including the download page. |
 | `scripts/` | Build helpers. |
 | `packaging/` | Packaging assets, including macOS. |
-| `.github/workflows/` | CI, release and mobile builds. |
+| `.github/workflows/` | CI, releases, test builds for phones, the Tarn Server image and a daily YouTube playback check. |
 
 ## Contributing
 
-Issues and pull requests are welcome. For a change to the player or the backend, run the GPUI app (`cargo run --features native --bin tarn-gpui` in `src-tauri/`) and try it for real before opening a PR.
+Issues and pull requests are welcome. [CONTRIBUTING.md](CONTRIBUTING.md) has the setup and the checks to run.
 
 ## Disclaimer
 

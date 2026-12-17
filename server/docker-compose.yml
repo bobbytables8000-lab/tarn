@@ -1,5 +1,6 @@
 # docker compose up -d --build
-# Serves on 127.0.0.1:47821, point your tunnel / reverse proxy at it.
+# Serves on 127.0.0.1:47821 (TARN_JAM_PORT changes the port), point your
+# tunnel / reverse proxy at it.
 services:
   jam:
     build: .
@@ -11,7 +12,7 @@ services:
       # Always behind a proxy/tunnel, so read the real client IP from X-Forwarded-For.
       TARN_JAM_TRUST_PROXY: "1"
     ports:
-      - "127.0.0.1:47821:47821"
+      - "127.0.0.1:${TARN_JAM_PORT:-47821}:47821"
     read_only: true
     cap_drop: [ALL]
     security_opt: [no-new-privileges:true]

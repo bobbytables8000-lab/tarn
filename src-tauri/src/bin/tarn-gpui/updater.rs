@@ -268,6 +268,10 @@ fn install_bytes(u: &Update, bytes: &[u8]) -> Result<Relaunch, String> {
         // Unsigned rpm: rpm_update.rs installs the verified file with --nosignature.
         ("rpm", &["rpm", "-U", "--nosignature"])
     } else if bytes.starts_with(b"!<arch>\n") {
+        // The AUR package holds the same binary as the .deb.
+        if !Path::new("/usr/bin/dpkg").exists() {
+            return Err("Tarn was installed by your package manager. Update it there.".into());
+        }
         ("deb", &["dpkg", "-i"])
     } else {
         return Err(format!("Unknown update package for {}", u.target));

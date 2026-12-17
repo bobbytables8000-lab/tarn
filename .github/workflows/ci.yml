@@ -32,6 +32,9 @@ jobs:
           node-version: ${{ env.NODE_VERSION }}
           cache: pnpm
 
+      - name: Test release scripts
+        run: node --test .github/tests/*.test.mjs
+
       - name: Install dependencies
         run: pnpm install --frozen-lockfile
 
@@ -94,7 +97,7 @@ jobs:
 
       - name: cargo test
         working-directory: src-tauri
-        run: cargo test --lib
+        run: cargo test --lib --bin playcheck
 
   # The desktop app (GPUI). Builds and links it on each desktop OS, so a
   # Windows linker or macOS-only error shows up before a release does.
