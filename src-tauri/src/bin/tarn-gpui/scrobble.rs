@@ -6,6 +6,7 @@ use std::collections::BTreeMap;
 
 use serde::{Deserialize, Serialize};
 use serde_json::{json, Value};
+use tarn_lib::local_files::is_local;
 use tarn_lib::models::Track;
 
 use crate::bridge::Bridge;
@@ -158,9 +159,9 @@ async fn lb_submit(http: reqwest::Client, token: String, kind: &'static str, t: 
     let mut info = json!({
         "media_player": "Tarn",
         "submission_client": "Tarn",
-        "music_service": "music.youtube.com",
     });
-    if !t.id.is_empty() {
+    if !t.id.is_empty() && !is_local(&t.id) {
+        info["music_service"] = json!("music.youtube.com");
         info["origin_url"] = json!(format!("https://music.youtube.com/watch?v={}", t.id));
     }
     if let Some(d) = t.duration.filter(|d| *d > 0) {
@@ -228,7 +229,8 @@ impl Scrobbler {
             return;
         }
         // Last.fm and ListenBrainz are for music: podcast episodes are not sent.
-        let Some(track) = track.filter(|t| !t.id.is_empty() && !t.title.is_empty() && !t.is_episode) else { return };
+        // Nor is a local file without tags: all it has is a file name.
+        let Some(track) = track.filter(|t| !t.id.is_empty() && !t.title.is_empty() && !t.is_episode && !(is_local(&t.id) && t.artists.is_empty())) else { return };
         let new_track = self.id.as_deref() != Some(track.id.as_str());
         let restarted = !new_track && self.sent && position + 5. < self.last_pos && position < 5.;
         if new_track || restarted {

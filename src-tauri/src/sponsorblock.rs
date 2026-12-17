@@ -64,6 +64,9 @@ impl SponsorBlock {
     /// What to do at `pos` (seconds) of video `id`, or None. Starts a lookup
     /// in the background the first time a video is seen.
     pub fn check(self: &Arc<Self>, http: &reqwest::Client, id: &str, pos: f64, duration: f64) -> Option<Action> {
+        if crate::local_files::is_local(id) {
+            return None;
+        }
         let segs = self.cache.lock().get(id).cloned();
         let Some(segs) = segs else {
             self.fetch(http, id);
@@ -175,6 +178,13 @@ mod tests {
 
     fn seg(start: f64, end: f64, cat: &str) -> ApiSegment {
         ApiSegment { segment: [start, end], category: cat.into(), action_type: "skip".into() }
+    }
+
+    #[test]
+    fn local_files_are_never_looked_up() {
+        let sb = SponsorBlock::new();
+        assert!(sb.check(&reqwest::Client::new(), "local:0123", 1.0, 200.0).is_none());
+        assert!(sb.inflight.lock().is_empty());
     }
 
     #[test]

@@ -186,7 +186,7 @@ impl Offline {
         {
             let mut g = self.data.lock().unwrap();
             for mut t in tracks {
-                if t.id.is_empty() || !seen.insert(t.id.clone()) {
+                if t.id.is_empty() || crate::local_files::is_local(&t.id) || !seen.insert(t.id.clone()) {
                     continue;
                 }
                 t.ensure_cover();

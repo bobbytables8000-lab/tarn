@@ -86,6 +86,9 @@ impl Tarn {
 
     pub fn start_radio(&mut self, id: Option<String>, cx: &mut Context<Self>) {
         let Some(vid) = id.or_else(|| self.player.track.as_ref().map(|t| t.id.clone())) else { return };
+        if self.local_only(&vid, cx) {
+            return;
+        }
         self.send_or_fail("start_radio", json!({ "id": vid }), "Couldn't start radio", cx);
     }
 
@@ -186,6 +189,20 @@ impl Tarn {
         self.go(View::Home, cx);
     }
 
+    /// Artist name under the song playing: their page, or a search for the
+    /// name. A local song's artist has neither.
+    pub fn open_now_artist(&mut self, id: &str, name: &str, cx: &mut Context<Self>) {
+        if self.cur_is_local() {
+            return;
+        }
+        if !id.is_empty() {
+            self.go_artist(id, cx);
+        } else {
+            self.set_search_q(name, cx);
+            self.run_search(Some(name.to_string()), false, cx);
+        }
+    }
+
     pub fn go_artist(&mut self, id: &str, cx: &mut Context<Self>) {
         if id.is_empty() {
             return;
@@ -238,7 +255,7 @@ impl Tarn {
     }
 
     pub fn like_track(&mut self, track: Track, action: &'static str, cx: &mut Context<Self>) {
-        if track.id.is_empty() {
+        if track.id.is_empty() || self.local_only(&track.id, cx) {
             return;
         }
         if !self.auth.signed_in {

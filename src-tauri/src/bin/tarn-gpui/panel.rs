@@ -7,6 +7,7 @@ use std::time::{Duration, Instant};
 
 use gpui::{canvas, div, prelude::*, px, AnyElement, Bounds, Context, Div, Entity, Hsla, MouseButton, MouseMoveEvent, MouseUpEvent, Pixels, ScrollHandle, SharedString, Window};
 use serde_json::json;
+use tarn_lib::local_files::{self, is_local};
 use tarn_lib::models::{Lyrics, Related, Track};
 
 use crate::app::{Tarn, View};
@@ -238,8 +239,15 @@ impl Tarn {
 
     pub fn save_queue_prompt(&mut self, cx: &mut Context<Self>) {
         let mut seen = std::collections::HashSet::new();
-        let ids: Vec<String> = self.player.queue.iter().map(|t| t.id.clone()).filter(|id| !id.is_empty() && seen.insert(id.clone())).collect();
-        if ids.is_empty() || self.need_account("playlist", cx) {
+        // Local files cannot be in a YouTube playlist.
+        let ids: Vec<String> = self.player.queue.iter().map(|t| t.id.clone()).filter(|id| !id.is_empty() && !is_local(id) && seen.insert(id.clone())).collect();
+        if ids.is_empty() {
+            if !self.player.queue.is_empty() {
+                self.info(tr(local_files::YT_ONLY), 2200, cx);
+            }
+            return;
+        }
+        if self.need_account("playlist", cx) {
             return;
         }
         self.open_prompt(tr("Playlist name"), "Queue".into(), move |this, title, cx| this.save_queue_as(title, ids.clone(), cx), cx);
@@ -421,7 +429,7 @@ impl Tarn {
         for (i, tr_) in rows {
             let now = i == index;
             let played = i < index;
-            let gone = self.off.offline && !self.off.playable.contains(&tr_.id);
+            let gone = self.gone_offline(&tr_.id);
             let lifted = drag.is_some_and(|(f, _)| f == i);
             let drop_before = drag.is_some_and(|(f, o)| o == i && f != i && f + 1 != i);
             let downloaded = self.off.downloaded.contains(&tr_.id);

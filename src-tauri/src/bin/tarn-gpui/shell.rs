@@ -293,6 +293,10 @@ impl Tarn {
                             |s, p| s.opacity(0.45 + 0.55 * (1. - (p * 2. - 1.).abs())),
                         ))
                     }),
+            )
+            .child(
+                self.nav_item("nav-local", "FolderMusicIcon", "Local files", self.nav_on("local"), compact, &t)
+                    .on_click(cx.listener(|this, _, _, cx| this.go(View::Local, cx))),
             );
 
         let mut scroll = div().flex().flex_col().flex_1().min_h_0().overflow_hidden().pt(px(6.)).pr(px(6.)).pb(px(8.)).pl(px(10.));

@@ -861,14 +861,7 @@ impl Tarn {
                     .id(("np-art", k))
                     .cursor_pointer()
                     .hover(|s| s.underline())
-                    .on_click(cx.listener(move |this, _, _, cx| {
-                        if !aid.is_empty() {
-                            this.go_artist(&aid, cx);
-                        } else {
-                            this.set_search_q(&name, cx);
-                            this.run_search(Some(name.clone()), false, cx);
-                        }
-                    }))
+                    .on_click(cx.listener(move |this, _, _, cx| this.open_now_artist(&aid, &name, cx)))
                     .child(a.clone())
                     .into_any_element(),
             );
@@ -1443,12 +1436,14 @@ impl Tarn {
         let (liked, disliked, has) = (p.liked, p.disliked, p.track.is_some());
         let saved = self.cur_saved();
         let off = self.off.offline;
+        let local = self.cur_is_local();
         let mixing = self.settings.automix && self.player.xfade.is_some() && self.player.xfade_from.is_some();
         let mut row = div().flex().items_center().gap(px(2.)).min_w_0();
         row = row.child(
             IconBtn::new("np-like", "FavouriteIcon", 22.)
                 .alt("FavouriteFilledIcon", liked)
                 .on(liked)
+                .disabled(local)
                 .btn(Btn::Lg)
                 .round()
                 .render(t)
@@ -1460,6 +1455,7 @@ impl Tarn {
                 IconBtn::new("np-dislike", "ThumbsDownIcon", 22.)
                     .on(disliked)
                     .danger()
+                    .disabled(local)
                     .btn(Btn::Lg)
                     .round()
                     .render(t)
@@ -1468,7 +1464,7 @@ impl Tarn {
             );
         }
         if side > 275. {
-            let dis = !has || off;
+            let dis = !has || off || local;
             row = row.child(
                 IconBtn::new("np-save", "PlayListAddIcon", 22.)
                     .alt("PlayListSavedIcon", saved)
@@ -1494,7 +1490,7 @@ impl Tarn {
         if side > 229. {
             row = row.child(
                 IconBtn::new("np-radio", "Radio02Icon", 22.)
-                    .disabled(!has)
+                    .disabled(!has || local)
                     .btn(Btn::Lg)
                     .round()
                     .render(t)

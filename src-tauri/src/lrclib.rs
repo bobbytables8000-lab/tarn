@@ -170,7 +170,8 @@ fn best<'a>(hits: &'a [Record], duration: Option<u32>, title: &str) -> Option<&'
 
 async fn query(track: &Track) -> Option<Lyrics> {
     let (artist, title) = split_artist(track);
-    if title.is_empty() {
+    // A local file without tags only has its file name, which stays here.
+    if title.is_empty() || (artist.is_empty() && crate::local_files::is_local(&track.id)) {
         return None;
     }
     let http = client();
@@ -244,6 +245,12 @@ pub async fn lyrics(track: &Track) -> Option<Lyrics> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[tokio::test]
+    async fn a_file_name_is_not_looked_up() {
+        let t = Track { id: "local:0123".into(), title: "holiday recording 3".into(), ..Default::default() };
+        assert!(query(&t).await.is_none());
+    }
 
     #[test]
     fn strips_video_noise() {

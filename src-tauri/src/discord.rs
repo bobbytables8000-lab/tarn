@@ -130,7 +130,9 @@ fn run(app: Arc<crate::App>) -> Result<(), String> {
             continue;
         }
 
-        let ytm_url = format!("https://music.youtube.com/watch?v={}", track.id);
+        // Nothing to link to for the user's own files.
+        let ytm_url = (!crate::local_files::is_local(&track.id))
+            .then(|| format!("https://music.youtube.com/watch?v={}", track.id));
         let album = track.album.as_deref().unwrap_or("");
         let large_text = if !album.is_empty() {
             album
@@ -156,7 +158,10 @@ fn run(app: Arc<crate::App>) -> Result<(), String> {
             })
             .assets(assets)
             .buttons({
-                let mut b = vec![Button::new("Play on YouTube Music", ytm_url.as_str())];
+                let mut b = Vec::new();
+                if let Some(u) = ytm_url.as_deref() {
+                    b.push(Button::new("Play on YouTube Music", u));
+                }
                 if let Some(l) = jam_link.as_deref() {
                     b.push(Button::new("Listen along", l));
                 }

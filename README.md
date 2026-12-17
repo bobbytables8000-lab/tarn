@@ -56,6 +56,7 @@ A fast, self-contained player for Linux, Windows and macOS. Sign in with Google,
 - Your liked songs, playlists, albums and artists once you sign in. Create, edit and reorder playlists, change who can see them and remove duplicates
 - Smart playlists that fill themselves from your likes, downloads and history, with rules for tempo, length, artist and play count
 - Import a playlist from a public Spotify link or a pasted list of songs, and export one as CSV
+- Local files: add folders from your computer and play MP3, M4A, FLAC, OGG and WAV next to everything else, crossfades included. The files are not changed or uploaded
 - Podcasts: search for shows and episodes, and pick up an episode where you stopped. Episodes stay out of autoplay, crossfades, stats and scrobbling
 - Offline downloads, and export to tagged MP3 files in your Music folder
 - Listening stats and a yearly Wrapped, kept on your computer

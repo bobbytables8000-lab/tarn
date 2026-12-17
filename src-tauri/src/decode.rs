@@ -14,7 +14,7 @@ use std::time::{Duration, Instant};
 
 use anyhow::{anyhow, Result};
 use rodio::Source;
-use symphonia::core::audio::{SampleBuffer, SignalSpec};
+use symphonia::core::audio::{Channels, SampleBuffer, SignalSpec};
 use symphonia::core::codecs::{Decoder, DecoderOptions, CODEC_TYPE_NULL};
 use symphonia::core::errors::Error as SymError;
 use symphonia::core::formats::{FormatOptions, FormatReader, SeekMode, SeekTo};
@@ -70,7 +70,8 @@ impl GrowingBody {
     pub fn from_complete(bytes: Vec<u8>) -> Arc<Self> {
         let b = Self::new();
         b.set_content_len(bytes.len() as u64);
-        b.append(&bytes);
+        // Moved, not copied: a lossless file can be large.
+        *b.data.lock().unwrap() = bytes;
         b.finish();
         b
     }
@@ -477,12 +478,16 @@ impl AudioSource {
             pos: 0,
             force_seekable,
         };
+        let guessed = {
+            let data = body.data.lock().unwrap();
+            mp3_length_is_guessed(&mut std::io::Cursor::new(&data[..]))
+        };
         let mss = MediaSourceStream::new(Box::new(reader), Default::default());
         let mut hint = Hint::new();
         hint.with_extension("m4a");
         hint.with_extension("mp4");
         let format_opts = FormatOptions {
-            enable_gapless: true,
+            enable_gapless: !guessed,
             ..Default::default()
         };
         let probed = symphonia::default::get_probe()
@@ -507,10 +512,11 @@ impl AudioSource {
             DecodeOut::Stall(e) => return Err(anyhow!("{e}")),
         };
         let sample_rate = spec.rate;
-        let channels = spec.channels.count() as u16;
-        if sample_rate == 0 || channels == 0 {
+        let channels = OUT_CHANNELS;
+        if sample_rate == 0 || spec.channels.count() == 0 {
             return Err(anyhow!(
-                "invalid audio format ({sample_rate} Hz, {channels} ch)"
+                "invalid audio format ({sample_rate} Hz, {} ch)",
+                spec.channels.count()
             ));
         }
 
@@ -592,7 +598,6 @@ impl AudioSource {
                 self.leftover = samples;
                 self.leftover_pos = 0;
                 self.sample_rate = spec.rate;
-                self.channels = spec.channels.count() as u16;
             }
             DecodeOut::Underrun => {
                 // Range isn't here yet - caller shows buffering and retries.
@@ -666,7 +671,6 @@ impl AudioSource {
                 self.leftover = samples;
                 self.leftover_pos = 0;
                 self.sample_rate = spec.rate;
-                self.channels = spec.channels.count() as u16;
                 self.len_at_packet = self.body.len();
                 Fill::Ok
             }
@@ -747,6 +751,91 @@ impl AudioSource {
     }
 }
 
+/// An MP3 that does not say how long it is (no Xing, Info or VBRI header).
+/// symphonia then guesses from the first frames, and with gapless playback on
+/// it also cuts everything after that point, so such a file must be opened
+/// without it.
+pub(crate) fn mp3_length_is_guessed(file: &mut (impl Read + Seek)) -> bool {
+    let mut head = || -> std::io::Result<Vec<u8>> {
+        let mut id3 = [0u8; 10];
+        file.read_exact(&mut id3)?;
+        let size = id3[6..].iter().fold(0u64, |n, b| (n << 7) | (*b & 0x7f) as u64);
+        file.seek(SeekFrom::Start(if id3.starts_with(b"ID3") { 10 + size } else { 0 }))?;
+        let mut out = Vec::new();
+        file.take(8192).read_to_end(&mut out)?;
+        Ok(out)
+    };
+    let Ok(h) = head() else { return false };
+    let other = h.get(4..8) == Some(b"ftyp") || [b"OggS", b"fLaC", b"RIFF"].iter().any(|m| h.starts_with(*m));
+    !other && !h.windows(4).any(|w| matches!(w, b"Xing" | b"Info" | b"VBRI"))
+}
+
+/// Every source comes out in stereo. The output reads the format only every
+/// 512 samples, so a mono song before a stereo one could swap left and right,
+/// and the channels of a 5.1 file would not stay in place at all.
+const OUT_CHANNELS: u16 = 2;
+
+/// Left and right gain of one input channel, before normalizing.
+fn pan(c: Channels) -> (f32, f32) {
+    const SIDE: f32 = std::f32::consts::FRAC_1_SQRT_2;
+    let lfe = Channels::LFE1 | Channels::LFE2;
+    let left = Channels::REAR_LEFT
+        | Channels::SIDE_LEFT
+        | Channels::FRONT_LEFT_CENTRE
+        | Channels::TOP_FRONT_LEFT
+        | Channels::TOP_REAR_LEFT
+        | Channels::REAR_LEFT_CENTRE
+        | Channels::FRONT_LEFT_WIDE
+        | Channels::FRONT_LEFT_HIGH;
+    let right = Channels::REAR_RIGHT
+        | Channels::SIDE_RIGHT
+        | Channels::FRONT_RIGHT_CENTRE
+        | Channels::TOP_FRONT_RIGHT
+        | Channels::TOP_REAR_RIGHT
+        | Channels::REAR_RIGHT_CENTRE
+        | Channels::FRONT_RIGHT_WIDE
+        | Channels::FRONT_RIGHT_HIGH;
+    if c == Channels::FRONT_LEFT {
+        (1.0, 0.0)
+    } else if c == Channels::FRONT_RIGHT {
+        (0.0, 1.0)
+    } else if lfe.contains(c) {
+        (0.0, 0.0)
+    } else if left.contains(c) {
+        (SIDE, 0.0)
+    } else if right.contains(c) {
+        (0.0, SIDE)
+    } else {
+        (SIDE, SIDE)
+    }
+}
+
+/// Interleaved samples as stereo: mono on both sides, surround mixed down
+/// quietly enough that it cannot clip.
+fn to_stereo(samples: &[i16], channels: Channels) -> Vec<i16> {
+    match channels.count() {
+        0 => Vec::new(),
+        1 => samples.iter().flat_map(|&s| [s, s]).collect(),
+        2 => samples.to_vec(),
+        n => {
+            let gains: Vec<(f32, f32)> = channels.iter().map(pan).collect();
+            let sum = gains.iter().fold((0f32, 0f32), |a, g| (a.0 + g.0, a.1 + g.1));
+            let scale = 1.0 / sum.0.max(sum.1).max(1.0);
+            let mut out = Vec::with_capacity(samples.len() / n * 2);
+            for f in samples.chunks_exact(n) {
+                let (mut l, mut r) = (0f32, 0f32);
+                for (&s, g) in f.iter().zip(&gains) {
+                    l += s as f32 * g.0;
+                    r += s as f32 * g.1;
+                }
+                out.push((l * scale) as i16);
+                out.push((r * scale) as i16);
+            }
+            out
+        }
+    }
+}
+
 enum DecodeOut {
     Packet(Vec<i16>, SignalSpec),
     Underrun,
@@ -788,7 +877,7 @@ fn decode_next(
                 let spec = *decoded.spec();
                 let mut buf = SampleBuffer::<i16>::new(decoded.capacity() as u64, spec);
                 buf.copy_interleaved_ref(decoded);
-                return Ok(DecodeOut::Packet(buf.samples().to_vec(), spec));
+                return Ok(DecodeOut::Packet(to_stereo(buf.samples(), spec.channels), spec));
             }
             Err(SymError::DecodeError(_)) => {
                 decode_errors += 1;
@@ -919,6 +1008,31 @@ impl Source for AudioSource {
 mod tests {
     use super::*;
     use std::thread;
+
+    #[test]
+    fn everything_comes_out_in_stereo() {
+        let front = Channels::FRONT_LEFT | Channels::FRONT_RIGHT;
+        assert_eq!(to_stereo(&[1, 2], Channels::FRONT_LEFT), [1, 1, 2, 2]);
+        assert_eq!(to_stereo(&[1, 2], front), [1, 2]);
+        let five_one = front | Channels::FRONT_CENTRE | Channels::LFE1 | Channels::REAR_LEFT | Channels::REAR_RIGHT;
+        // Left stays left, the centre is on both sides, bass effects are dropped.
+        let left = to_stereo(&[10000, 0, 0, 0, 0, 0], five_one);
+        assert!(left[0] > 4000 && left[1] == 0);
+        let centre = to_stereo(&[0, 0, 10000, 0, 0, 0], five_one);
+        assert!(centre[0] > 2500 && centre[0] == centre[1]);
+        assert_eq!(to_stereo(&[0, 0, 0, 30000, 0, 0], five_one), [0, 0]);
+        let loud = to_stereo(&[i16::MAX; 6], five_one);
+        assert!(loud.iter().all(|&s| s > 32000));
+
+        for ch in [1u16, 2, 6] {
+            let body = GrowingBody::from_complete(crate::local_files::tests::wav(1.0, 8000, ch, &[]));
+            let src = open(body, 0.0).unwrap();
+            assert_eq!((src.channels(), src.sample_rate()), (2, 8000));
+            let pcm: Vec<i16> = src.collect();
+            assert_eq!(pcm.len(), 16000);
+            assert!(pcm.chunks(2).all(|f| f[0] == f[1]));
+        }
+    }
 
     #[test]
     fn growing_reader_underrun_is_not_eof() {

@@ -341,7 +341,7 @@ async fn push_loop(
                 status.guests.store(reply.guests, std::sync::atomic::Ordering::Relaxed);
                 *status.names.lock() = reply.names;
                 *status.error.lock() = None;
-                let adds: Vec<Track> = reply.adds.into_iter().filter(|t| !t.id.is_empty()).collect();
+                let adds: Vec<Track> = reply.adds.into_iter().filter(sharable).collect();
                 if !adds.is_empty() {
                     crate::diag::log(format!("jam: {} song(s) added by guests", adds.len()));
                     app.player.append(adds);
@@ -376,13 +376,19 @@ struct Host {
     conns: std::sync::atomic::AtomicUsize,
 }
 
+/// Songs guests can play too: the host's local files stay on this computer.
+fn sharable(t: &Track) -> bool {
+    !t.id.is_empty() && !crate::local_files::is_local(&t.id)
+}
+
 fn host_state(app: &crate::App) -> JamState {
     let s = app.player.snapshot();
     let (queue, index) = app.player.queue_and_index();
-    let upcoming = queue.iter().skip(index + 1).take(20).cloned().collect();
+    let upcoming = queue.iter().skip(index + 1).filter(|t| sharable(t)).take(20).cloned().collect();
+    let track = s.track.filter(sharable);
     JamState {
-        track: s.track,
-        playing: s.playing,
+        playing: s.playing && track.is_some(),
+        track,
         position: s.position,
         loading: s.loading,
         upcoming,
@@ -440,7 +446,7 @@ async fn handle_conn(srv: &Host, mut sock: TcpStream, peer: IpAddr) {
             respond(&mut sock, "200 OK", &b).await;
         }
         ("POST", "/jam/add") => match serde_json::from_slice::<Track>(&req.body) {
-            Ok(t) if !t.id.is_empty() => {
+            Ok(t) if sharable(&t) => {
                 crate::diag::log(format!("jam: guest added {}", t.id));
                 srv.app.player.append(vec![t]);
                 respond(&mut sock, "204 No Content", b"").await;
@@ -537,6 +543,9 @@ pub fn join(app: Arc<crate::App>, code: &str, name: &str) -> JamInfo {
 }
 
 pub async fn add_to_host(track: Track) -> Result<(), String> {
+    if !sharable(&track) {
+        return Err(crate::local_files::YT_ONLY.into());
+    }
     let Some(t) = GUEST_TARGET.lock().clone() else {
         return Err("Not in a listen-together session".into());
     };
@@ -616,8 +625,13 @@ async fn follow(
                 status.lock().error = Some("The server is busy, retrying".into());
                 continue;
             }
-            Ok(r) => match crate::netstats::json(r).await {
-                Ok(s) => s,
+            Ok(r) => match crate::netstats::json::<JamState>(r).await {
+                Ok(mut s) => {
+                    // Ids of somebody else's files mean nothing here.
+                    s.track = s.track.filter(sharable);
+                    s.upcoming.retain(sharable);
+                    s
+                }
                 Err(e) => {
                     status.lock().error = Some(format!("Bad answer from host: {e}"));
                     continue;
@@ -797,6 +811,12 @@ mod tests {
 
     fn track(id: &str) -> Track {
         Track { id: id.into(), title: id.into(), ..Default::default() }
+    }
+
+    #[test]
+    fn local_files_are_not_shared() {
+        assert!(sharable(&track("dQw4w9WgXcQ")));
+        assert!(!sharable(&track("local:0123")) && !sharable(&track("")));
     }
 
     fn host(id: Option<&str>, playing: bool, pos: f64) -> JamState {

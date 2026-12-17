@@ -113,7 +113,8 @@ pub fn alt_seed(seed: &Track) -> Option<String> {
         .iter()
         .rev()
         .take(40)
-        .filter(|(id, k)| id != &seed.id && k != &key)
+        // A local file has no radio on YouTube.
+        .filter(|(id, k)| id != &seed.id && k != &key && !crate::local_files::is_local(id))
         .collect();
     pool.choose(&mut rand::thread_rng()).map(|(id, _)| id.clone())
 }
@@ -301,6 +302,14 @@ mod tests {
         assert!(out.iter().all(|t| t.id != "q1"));
         assert!(out.iter().filter(|t| artist_key(t) == "UCa").count() <= PER_ARTIST);
         assert!(out.iter().any(|t| t.id == "b0"));
+    }
+
+    #[test]
+    fn a_local_file_never_seeds_a_radio() {
+        note(&tr("local:0123", "mine"));
+        for _ in 0..200 {
+            assert_ne!(alt_seed(&tr("seed", "other")).as_deref(), Some("local:0123"));
+        }
     }
 
     #[test]

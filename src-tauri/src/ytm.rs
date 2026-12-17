@@ -16,6 +16,7 @@ use tokio::process::Command;
 
 use crate::auth;
 use crate::innertube::{self, InnerTube};
+use crate::local_files;
 use crate::player_client::{PlayerHub, ResolveCache};
 use crate::models::{
     AccountInfo, ArtistCard, ArtistPage, Collection, Explore, GenrePage, Home, Library, LikeState,
@@ -211,6 +212,7 @@ impl Ytm {
         &self,
         video_id: &str,
     ) -> Result<Option<(String, Vec<crate::bgvideo::VideoSeg>)>> {
+        local_files::youtube_only(video_id)?;
         self.it().counterpart(video_id).await
     }
 
@@ -1200,6 +1202,7 @@ impl Ytm {
     }
 
     pub async fn radio(&self, video_id: &str) -> Result<Vec<Track>> {
+        local_files::youtube_only(video_id)?;
         let r = match self.rp.query().music_radio_track(video_id).await {
             Ok(r) if !r.items.is_empty() => r,
             other => {
@@ -1262,6 +1265,7 @@ impl Ytm {
     }
 
     pub async fn lyrics(&self, video_id: &str) -> Result<Lyrics> {
+        local_files::youtube_only(video_id)?;
         let details = self
             .rp
             .query()
@@ -1300,6 +1304,7 @@ impl Ytm {
     }
 
     pub async fn related(&self, video_id: &str) -> Result<Related> {
+        local_files::youtube_only(video_id)?;
         let details = self
             .rp
             .query()
@@ -1412,6 +1417,7 @@ impl Ytm {
     }
 
     pub async fn like(&self, video_id: &str, action: &str) -> Result<LikeState> {
+        local_files::youtube_only(video_id)?;
         self.it().like(video_id, action).await
     }
 
@@ -1424,10 +1430,12 @@ impl Ytm {
     }
 
     pub async fn playlists_containing(&self, video_id: &str) -> Result<Vec<String>> {
+        local_files::youtube_only(video_id)?;
         self.it().playlists_containing(video_id).await
     }
 
     pub async fn playlist_add(&self, playlist_id: &str, video_id: &str) -> Result<()> {
+        local_files::youtube_only(video_id)?;
         self.it().playlist_add(playlist_id, video_id).await
     }
 
@@ -1437,6 +1445,7 @@ impl Ytm {
         video_id: &str,
         set_video_id: Option<&str>,
     ) -> Result<()> {
+        local_files::youtube_only(video_id)?;
         self.it()
             .playlist_remove(playlist_id, video_id, set_video_id)
             .await
@@ -1474,6 +1483,9 @@ impl Ytm {
     }
 
     pub async fn playlist_remove_videos(&self, playlist_id: &str, video_ids: &[String]) -> Result<usize> {
+        for id in video_ids {
+            local_files::youtube_only(id)?;
+        }
         self.it()
             .playlist_remove_videos(playlist_id.trim_start_matches("VL"), video_ids)
             .await
@@ -1486,6 +1498,7 @@ impl Ytm {
     }
 
     pub async fn playlist_move(&self, playlist_id: &str, video_id: &str, to_top: bool) -> Result<()> {
+        local_files::youtube_only(video_id)?;
         self.it()
             .playlist_move(playlist_id.trim_start_matches("VL"), video_id, to_top)
             .await
@@ -1978,9 +1991,13 @@ impl Ytm {
     /// (never on Android/iOS). Fresh URLs are cached until they expire.
     /// YouTube said this song is gone (removed, copyright claim, private,
     /// terminated). Remembered for a few hours so the queue can skip it.
+    /// For a local song: its file is gone.
     pub fn is_unavailable(&self, id: &str) -> bool {
         if self.cache.has_complete(id) {
             return false;
+        }
+        if local_files::is_local(id) {
+            return true;
         }
         let mut g = unavailable().lock().unwrap();
         match g.get(id) {
@@ -1994,6 +2011,9 @@ impl Ytm {
     }
 
     pub async fn stream(&self, video_id: &str) -> Result<Stream> {
+        if local_files::is_local(video_id) {
+            return local_stream(video_id).await;
+        }
         if self.is_unavailable(video_id) {
             return Err(anyhow!("This song isn't available on YouTube anymore"));
         }
@@ -2117,6 +2137,7 @@ impl Ytm {
     }
 
     async fn resolve_stream_excluding(&self, video_id: &str, skip: &[&str]) -> Result<Stream> {
+        local_files::youtube_only(video_id)?;
         let id = video_id.to_string();
         let skip_s: Vec<String> = skip.iter().map(|s| (*s).to_string()).collect();
         let skip_has = |n: &str| skip_s.iter().any(|s| s == n);
@@ -2265,6 +2286,13 @@ impl Ytm {
         video_id: &str,
         stream: &Stream,
     ) -> Result<std::sync::Arc<crate::decode::GrowingBody>> {
+        if local_files::is_local(video_id) {
+            // Not kept in `bodies`: a lossless file is large and quick to read again.
+            let (cache, id) = (self.cache.clone(), video_id.to_string());
+            let bytes = tokio::task::spawn_blocking(move || cache.read_complete(&id)).await?;
+            let bytes = bytes.ok_or_else(|| anyhow!(local_files::MISSING))?;
+            return Ok(crate::decode::GrowingBody::from_complete(bytes));
+        }
         if !video_id.is_empty() {
             if let Some(bytes) = self.cache.read_complete(video_id) {
                 if looks_like_audio(&bytes) {
@@ -2451,7 +2479,7 @@ impl Ytm {
 
     /// Resolve the stream and fully download it into the disk cache.
     pub async fn prefetch(&self, video_id: &str) {
-        if self.cache.has_complete(video_id) || self.is_offline() {
+        if local_files::is_local(video_id) || self.cache.has_complete(video_id) || self.is_offline() {
             return;
         }
         // A song whose download just failed every way is not retried in the
@@ -2568,6 +2596,20 @@ fn is_freshness_error(e: &anyhow::Error) -> bool {
         || s.contains("forbidden")
 }
 
+/// Stream of one of the user's own files: nothing to resolve.
+async fn local_stream(id: &str) -> Result<Stream> {
+    let mut s = Stream::from_disk(id);
+    let id = id.to_string();
+    // The file may sit on a slow network drive.
+    let (there, duration) = tokio::task::spawn_blocking(move || (local_files::exists(&id), local_files::duration(&id))).await?;
+    if !there {
+        return Err(anyhow!(local_files::MISSING));
+    }
+    s.duration = duration;
+    s.mime = None;
+    Ok(s)
+}
+
 fn looks_like_audio(bytes: &[u8]) -> bool {
     if bytes.len() < 12 {
         return false;
@@ -2577,7 +2619,7 @@ fn looks_like_audio(bytes: &[u8]) -> bool {
     }
     matches!(
         bytes,
-        [b'I', b'D', b'3', ..] | [b'O', b'g', b'S', ..] | [b'R', b'I', b'F', b'F', ..]
+        [b'I', b'D', b'3', ..] | [b'O', b'g', b'g', b'S', ..] | [b'f', b'L', b'a', b'C', ..] | [b'R', b'I', b'F', b'F', ..]
     ) || (bytes[0] == 0xFF && bytes[1] & 0xE0 == 0xE0)
 }
 
@@ -4098,6 +4140,14 @@ async fn search_ytdlp(query: &str) -> Result<Vec<Track>> {
 #[cfg(test)]
 mod gone_tests {
     use super::*;
+
+    #[test]
+    fn knows_the_audio_formats() {
+        for head in [&b"\0\0\0\x20ftypM4A "[..], b"ID3\x04\0\0\0\0\0\0\0\0", b"OggS\0\x02\0\0\0\0\0\0", b"fLaC\0\0\0\x22\0\0\0\0", b"RIFF\0\0\0\0WAVE"] {
+            assert!(looks_like_audio(head));
+        }
+        assert!(!looks_like_audio(b"<!doctype html>"));
+    }
 
     #[test]
     fn removed_videos_are_gone_age_gates_are_not() {

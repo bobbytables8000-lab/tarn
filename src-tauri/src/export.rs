@@ -132,7 +132,7 @@ impl Exporter {
         let mut seen = std::collections::HashSet::new();
         let tracks: Vec<Track> = tracks
             .into_iter()
-            .filter(|t| !t.id.is_empty() && seen.insert(t.id.clone()))
+            .filter(|t| !t.id.is_empty() && !crate::local_files::is_local(&t.id) && seen.insert(t.id.clone()))
             .collect();
         {
             let mut st = self.status.lock().unwrap();

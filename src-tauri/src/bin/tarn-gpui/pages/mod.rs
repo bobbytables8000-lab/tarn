@@ -5,6 +5,7 @@ pub mod collection;
 pub mod downloads;
 pub mod home;
 pub mod library;
+pub mod local;
 pub mod shelf;
 pub mod skeleton;
 pub mod smart;
@@ -27,7 +28,8 @@ impl Tarn {
         }
         let t = ui::theme(cx);
         let mut page = div().relative().pt(px(28.)).px(px(32.)).pb(px(48.)).w_full().child(ui::anchor("page"));
-        if self.off.offline {
+        // Everything on the Local files page plays offline anyway.
+        if self.off.offline && self.view != View::Local {
             let msg = if self.off.mode { tr("Offline mode is on. Only downloaded songs play.") } else { tr("You're offline. Only downloaded songs play.") };
             let mut b = div()
                 .flex()
@@ -58,6 +60,7 @@ impl Tarn {
             View::Search => self.render_search(cx),
             View::Library => self.render_library(cx),
             View::Downloads => self.render_downloads(cx),
+            View::Local => self.render_local(cx),
             View::History => self.render_history(cx),
             View::Stats => self.render_stats(cx),
             View::Smart => self.render_smart(window, cx),
