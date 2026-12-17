@@ -32,6 +32,8 @@ pub struct Desktop {
     /// Physical/logical ratio of the main window.
     pub scale: f32,
     media_started: bool,
+    /// What the main window is called right now.
+    title: String,
     tray: Option<tray::Tray>,
     tray_broken: bool,
 }
@@ -156,6 +158,7 @@ pub fn first_window(window: &mut Window, cx: &mut App) -> Entity<Tarn> {
         bounds: Some(window.window_bounds()),
         scale: window.scale_factor(),
         media_started: false,
+        title: WINDOW_TITLE.into(),
         tray: None,
         tray_broken: false,
     });
@@ -188,7 +191,11 @@ pub fn first_window(window: &mut Window, cx: &mut App) -> Entity<Tarn> {
 fn attach(window: &mut Window, root: &Entity<Tarn>, cx: &mut App) {
     // gpui's macOS window ignores TitlebarOptions::title, so Mission Control,
     // the Window menu and Cmd+` would list an untitled window.
-    window.set_window_title(WINDOW_TITLE);
+    window.set_window_title(&cx.global::<Desktop>().title);
+    #[cfg(windows)]
+    if let Some(h) = native_hwnd(window) {
+        win32::set_icon(h);
+    }
     let fh = root.read(cx).focus.clone();
     window.focus(&fh, cx);
     // The window manager's close (Alt+F4, dock, taskbar) does what the
@@ -228,6 +235,35 @@ mod win32 {
         fn ShowWindow(hwnd: *mut c_void, cmd: i32) -> i32;
         fn SetForegroundWindow(hwnd: *mut c_void) -> i32;
         fn IsWindowVisible(hwnd: *mut c_void) -> i32;
+        fn LoadImageW(module: *mut c_void, name: *const u16, kind: u32, w: i32, h: i32, flags: u32) -> *mut c_void;
+        fn GetDpiForWindow(hwnd: *mut c_void) -> u32;
+        fn GetSystemMetricsForDpi(index: i32, dpi: u32) -> i32;
+        fn SendMessageW(hwnd: *mut c_void, msg: u32, wp: usize, lp: isize) -> isize;
+    }
+    #[link(name = "kernel32")]
+    extern "system" {
+        fn GetModuleHandleW(name: *const u16) -> *mut c_void;
+    }
+    /// gpui looks for the icon under resource 1, but Tauri's build puts it
+    /// under 32512, so the taskbar preview and Alt+Tab showed a generic one.
+    pub fn set_icon(h: usize) {
+        const ICON: usize = 32512;
+        const IMAGE_ICON: u32 = 1;
+        const LR_SHARED: u32 = 0x8000;
+        const WM_SETICON: u32 = 0x80;
+        let hwnd = h as *mut c_void;
+        unsafe {
+            let module = GetModuleHandleW(std::ptr::null());
+            let dpi = GetDpiForWindow(hwnd).max(96);
+            // (ICON_SMALL, SM_CXSMICON), (ICON_BIG, SM_CXICON)
+            for (which, metric) in [(0, 49), (1, 11)] {
+                let px = GetSystemMetricsForDpi(metric, dpi);
+                let icon = LoadImageW(module, ICON as *const u16, IMAGE_ICON, px, px, LR_SHARED);
+                if !icon.is_null() {
+                    SendMessageW(hwnd, WM_SETICON, which, icon as isize);
+                }
+            }
+        }
     }
     pub fn hide(h: usize) {
         unsafe { ShowWindow(h as *mut c_void, 0) };
@@ -403,10 +439,13 @@ fn tick(cx: &mut App) {
         };
         (t.settings.tray_icon, line, t.player.playing, t.player.liked)
     };
+    // Loading counts, so the name does not flicker between two songs.
+    let active = playing || cx.global::<Desktop>().root.read(cx).player.loading;
     #[cfg(target_os = "macos")]
     if let Some(be) = cx.global::<Bridge>().be.clone() {
         be.dock_update(line.clone(), playing, liked);
     }
+    set_title(window_title(&line, active), cx);
     let tip = if line.is_empty() { "Tarn".to_string() } else { format!("{line}\nTarn") };
     // Tray and Dock menu clicks share one event queue.
     for ev in tray::events() {
@@ -430,6 +469,26 @@ fn tick(cx: &mut App) {
     }
     if let Some(t) = d.tray.as_mut() {
         t.update((tip, playing, liked));
+    }
+}
+
+/// The song while one plays, else the app's name.
+fn window_title(line: &str, active: bool) -> &str {
+    if active && !line.is_empty() {
+        line
+    } else {
+        WINDOW_TITLE
+    }
+}
+
+/// Name the main window, for the taskbar, its preview and Alt+Tab.
+fn set_title(title: &str, cx: &mut App) {
+    if cx.global::<Desktop>().title == title {
+        return;
+    }
+    cx.global_mut::<Desktop>().title = title.to_string();
+    if let Some(h) = cx.global::<Desktop>().main {
+        let _ = h.update(cx, |_, window, _| window.set_window_title(title));
     }
 }
 
@@ -817,4 +876,16 @@ pub fn resize_handles(window: &Window) -> Option<gpui::AnyElement> {
             .child(handle("rz-bl", ResizeEdge::BottomLeft, CursorStyle::ResizeUpRightDownLeft).bottom_0().left_0().size(px(E)))
             .into_any_element(),
     )
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn the_window_is_named_after_the_playing_song() {
+        assert_eq!(window_title("Song - Artist", true), "Song - Artist");
+        assert_eq!(window_title("Song - Artist", false), "Tarn");
+        assert_eq!(window_title("", true), "Tarn");
+    }
 }
