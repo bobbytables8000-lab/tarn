@@ -1,12 +1,2 @@
-[env]
-# whisper.cpp (Whisper lyrics): build ggml for a fixed CPU level, not the CI
-# runner's (`-march=native` would crash on older machines). On x86 that level
-# is AVX2 + FMA + F16C (Intel 2013+, AMD 2015+): the SSE-only baseline made
-# Whisper several times slower. whisper::available() checks the CPU first.
-# whisper-rs-sys does not watch these: after changing them, rebuild it with
-# `cargo clean -p whisper-rs-sys`.
-GGML_NATIVE = "OFF"
-GGML_AVX = "ON"
-GGML_AVX2 = "ON"
-GGML_FMA = "ON"
-GGML_F16C = "ON"
+[target.aarch64-linux-android]
+rustflags = ["-C", "link-arg=-Wl,-z,max-page-size=16384"]

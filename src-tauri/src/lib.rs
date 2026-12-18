@@ -62,6 +62,7 @@ mod dock;
 pub mod remote;
 mod jam;
 mod rpm_update;
+pub mod cast;
 // Phones: system media session / Discord presence are desktop-only for now.
 #[cfg(target_os = "android")]
 mod android_media;
@@ -81,7 +82,7 @@ mod mpris {
         // Android: the Kotlin foreground service polls this for its notification.
         #[cfg(target_os = "android")]
         {
-            let _ = handle;
+            crate::cast::start(app.clone(), handle.clone());
             crate::android_media::start(app);
         }
         // iOS: lock-screen Now Playing + remote commands.
@@ -1398,6 +1399,27 @@ pub(crate) async fn start_playback_at(
                 // first snapshot after adopt is right.
                 app.player.fill_track_duration(&id, d);
             }
+            if crate::cast::is_connected() {
+                if defer_ui {
+                    if let Some(d) = next_dur {
+                        track.duration = Some(d.round().max(0.0) as u32);
+                    }
+                    app.player.prepare(track.clone(), queue.clone(), index, start, false);
+                    app.apply_known_rating(&id);
+                }
+                app.player.pause();
+                app.skip_fails.store(0, std::sync::atomic::Ordering::Relaxed);
+                crate::cast::load_track(
+                    &track,
+                    Some(&stream.url),
+                    stream.mime.as_deref(),
+                    next_dur,
+                    start,
+                    !paused,
+                );
+                prefetch_ahead(app, &queue, index);
+                return Ok(());
+            }
             match app.ytm.start_audio(&id, &stream).await {
                 Ok(audio) => {
                     if app.player.play_gen() != gen {
@@ -1977,11 +1999,18 @@ fn friendly_err(s: &str, fallback: &str) -> String {
 
 #[tauri::command]
 fn pause(app: AppS) {
+    if crate::cast::is_connected() {
+        crate::cast::send_pause();
+    }
     app.player.pause();
 }
 
 #[tauri::command]
 fn resume(app: AppS) {
+    if crate::cast::is_connected() {
+        crate::cast::send_play();
+        return;
+    }
     #[cfg(target_os = "ios")]
     crate::ios_media::ensure_playback_session();
     app.player.resume();
@@ -1989,6 +2018,14 @@ fn resume(app: AppS) {
 
 #[tauri::command]
 fn toggle(app: AppS) {
+    if crate::cast::is_connected() {
+        if crate::cast::status().playing {
+            crate::cast::send_pause();
+        } else {
+            crate::cast::send_play();
+        }
+        return;
+    }
     #[cfg(target_os = "ios")]
     if !app.player.snapshot().playing {
         crate::ios_media::ensure_playback_session();
@@ -1998,7 +2035,21 @@ fn toggle(app: AppS) {
 
 #[tauri::command]
 fn seek(app: AppS, seconds: f64) {
+    if crate::cast::is_connected() {
+        crate::cast::send_seek(seconds);
+        return;
+    }
     app.player.seek(seconds);
+}
+
+#[tauri::command]
+fn cast_status() -> cast::CastStatus {
+    cast::status()
+}
+
+#[tauri::command]
+fn cast_open() {
+    cast::open_picker();
 }
 
 #[tauri::command]
@@ -4019,6 +4070,8 @@ pub fn run() {
             set_visualizer,
             viz_frame,
             output_devices,
+            cast_status,
+            cast_open,
             track_bpms,
             remote_start,
             remote_stop,
