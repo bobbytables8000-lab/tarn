@@ -5,6 +5,7 @@
 
 use gpui::{ClipboardItem, Context};
 use serde_json::json;
+use tarn_lib::local_files::is_local;
 use tarn_lib::models::{Collection, Track};
 
 use crate::actions::item_to_track;
@@ -465,7 +466,9 @@ impl Tarn {
     pub fn track_entries(&self, c: &CtxTarget) -> Vec<MenuEntry> {
         let mut out = vec![];
         let Some(t) = c.track.clone() else { return out };
-        let online = !self.off.offline;
+        // YouTube actions are left out for local files, as they are offline.
+        let local = is_local(&t.id);
+        let online = !self.off.offline && !local;
         let t1 = t.clone();
         out.push(MenuEntry::new(tr("Play"), move |this, _, cx| this.play_one(&t1, cx)).icon("PlayIcon"));
         let t1 = t.clone();
@@ -484,7 +487,7 @@ impl Tarn {
             };
             out.push(MenuEntry::new(label, |this, _, cx| this.cycle_ab(cx)).icon("RepeatOne01Icon"));
         }
-        if self.jam.as_ref().is_some_and(|j| j.mode == "joined") {
+        if !local && self.jam.as_ref().is_some_and(|j| j.mode == "joined") {
             let t1 = t.clone();
             out.push(
                 MenuEntry::new("Add to host's queue", move |this, _, cx| {
@@ -570,6 +573,9 @@ impl Tarn {
         if online || self.off.playable.contains(&t.id) {
             let t1 = t.clone();
             out.push(MenuEntry::new(tr("Export as MP3"), move |this, _, cx| this.export_mp3(vec![t1.clone()], None, false, cx)).icon("MusicNote01Icon"));
+        }
+        if matches!(out.last(), Some(MenuEntry::Sep)) {
+            out.pop();
         }
         out
     }

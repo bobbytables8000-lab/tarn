@@ -352,7 +352,6 @@ impl Tarn {
     }
 
     fn dl_empty(&mut self, t: &crate::theme::Theme, cx: &mut Context<Self>) -> AnyElement {
-        let vh = self.win_h;
         let mut acts = div().flex().flex_wrap().justify_center().gap(px(10.)).mt(px(12.));
         if self.auth.signed_in && !self.off.offline {
             acts = acts.child(
@@ -364,6 +363,13 @@ impl Tarn {
             ui::text_btn_ex("dl-lib", Some("LibraryIcon"), tr("Browse your library"), BtnStyle::Ghost, false, t)
                 .on_click(cx.listener(|this, _, _, cx| this.go(View::Library, cx))),
         );
+        let text = tr("Press the download button on any playlist or album and it will play here without a connection.");
+        self.page_empty("Download04Icon", tr("No downloads yet"), text, acts, t, cx)
+    }
+
+    /// What Downloads and Local files show while there is nothing in them.
+    pub(crate) fn page_empty(&mut self, ico: &'static str, title: String, text: String, acts: gpui::Div, t: &crate::theme::Theme, cx: &mut Context<Self>) -> AnyElement {
+        let vh = self.win_h;
         div()
             .flex()
             .justify_center()
@@ -391,14 +397,10 @@ impl Tarn {
                             .mb(px(6.))
                             .text_color(t.accent)
                             .child(gpui::img(empty_ico_bg(t.accent_rgb)).absolute().inset_0().size(px(76.)))
-                            .child(icon("Download04Icon", 34.)),
+                            .child(icon(ico, 34.)),
                     )
-                    .child(ui::spaced(tr("No downloads yet"), 20., 26., 700., t.text, -0.01, cx))
-                    .child(
-                        ui::para(tr("Press the download button on any playlist or album and it will play here without a connection."), 14., 20., 400., t.text_2)
-                            .centered()
-                            .w_full(),
-                    )
+                    .child(ui::spaced(title, 20., 26., 700., t.text, -0.01, cx))
+                    .child(ui::para(text, 14., 20., 400., t.text_2).centered().w_full())
                     .child(acts),
             )
             .into_any_element()

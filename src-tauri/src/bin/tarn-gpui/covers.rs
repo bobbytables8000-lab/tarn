@@ -177,6 +177,12 @@ impl Covers {
         let src = src.to_string();
         let vid = video_id.map(|s| s.to_string());
         let task = bridge.run(async move {
+            // Art of a local file is already on this computer.
+            if tarn_lib::local_files::is_cover(&src) {
+                let px = pw.max(ph);
+                let out = me.dir.join(fnv(&format!("{src}|{px}")));
+                return tokio::task::spawn_blocking(move || tarn_lib::local_files::cover_thumb(&src, px, &out)).await.ok().flatten();
+            }
             let mut ladder: Vec<String> = Vec::new();
             let sized = sized_cover(&src, pw, ph);
             ladder.push(sized.clone());

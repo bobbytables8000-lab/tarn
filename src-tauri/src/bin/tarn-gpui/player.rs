@@ -13,6 +13,7 @@ use serde_json::json;
 
 use crate::app::{Tarn, ToastKind};
 use crate::bridge::Bridge;
+use tarn_lib::local_files::is_local;
 use tarn_lib::HapticsStatus;
 use crate::i18n::{tr, trf};
 use crate::menus::MenuEntry;
@@ -121,7 +122,7 @@ impl Tarn {
     /// Called when the current track changes.
     pub fn saved_track_changed(&mut self, cx: &mut Context<Self>) {
         let vid = self.player.track.as_ref().map(|t| t.id.clone()).unwrap_or_default();
-        if vid.is_empty() || vid == self.pui.saved_vid || !self.auth.signed_in || self.off.offline {
+        if vid.is_empty() || vid == self.pui.saved_vid || !self.auth.signed_in || self.off.offline || is_local(&vid) {
             return;
         }
         let local = self.pui.added_here.get(&vid).cloned().unwrap_or_default();
@@ -160,7 +161,7 @@ impl Tarn {
     }
 
     pub fn add_to_playlist(&mut self, pid: &str, vid: &str, cx: &mut Context<Self>) {
-        if vid.is_empty() || self.need_account("playlist", cx) {
+        if vid.is_empty() || self.local_only(vid, cx) || self.need_account("playlist", cx) {
             return;
         }
         if pid.is_empty() {
@@ -193,10 +194,10 @@ impl Tarn {
     }
 
     pub fn open_save_menu(&mut self, cx: &mut Context<Self>) {
-        if self.player.track.is_none() || self.need_account("playlist", cx) {
+        let Some(vid) = self.player.track.as_ref().map(|t| t.id.clone()) else { return };
+        if self.local_only(&vid, cx) || self.need_account("playlist", cx) {
             return;
         }
-        let Some(vid) = self.player.track.as_ref().map(|t| t.id.clone()) else { return };
         let pls: Vec<_> = self
             .library
             .as_ref()
@@ -765,14 +766,7 @@ impl Tarn {
                         .flex_none()
                         .cursor_pointer()
                         .hover(move |s| s.text_color(tc).underline())
-                        .on_click(cx.listener(move |this, _, _, cx| {
-                            if !aid.is_empty() {
-                                this.go_artist(&aid, cx);
-                            } else {
-                                this.set_search_q(&name, cx);
-                                this.run_search(Some(name.clone()), false, cx);
-                            }
-                        }))
+                        .on_click(cx.listener(move |this, _, _, cx| this.open_now_artist(&aid, &name, cx)))
                         .child(a.clone()),
                 );
             }
@@ -804,10 +798,12 @@ impl Tarn {
 
         if n_likes > 0 {
             let mut likes = div().flex().flex_none().gap(px(2.));
+            let local = self.cur_is_local();
             likes = likes.child(
                 IconBtn::new("lk-like", "FavouriteIcon", 22.)
                     .alt("FavouriteFilledIcon", liked)
                     .on(liked)
+                    .disabled(local)
                     .render(&t)
                     .tooltip(ui::tooltip(tr("Like")))
                     .on_click(cx.listener(|this, _, _, cx| this.toggle_like(cx))),
@@ -817,13 +813,14 @@ impl Tarn {
                     IconBtn::new("lk-dis", "ThumbsDownIcon", 22.)
                         .on(disliked)
                         .danger()
+                        .disabled(local)
                         .render(&t)
                         .tooltip(ui::tooltip(tr("Dislike")))
                         .on_click(cx.listener(|this, _, _, cx| this.toggle_dislike(cx))),
                 );
             }
             if n_likes > 2 {
-                let off = self.off.offline;
+                let off = self.off.offline || local;
                 likes = likes
                     .child(
                         IconBtn::new("lk-save", "PlayListAddIcon", 22.)
@@ -846,6 +843,7 @@ impl Tarn {
                     )
                     .child(
                         IconBtn::new("lk-radio", "Radio02Icon", 22.)
+                            .disabled(local)
                             .render(&t)
                             .tooltip(ui::tooltip(tr("Radio")))
                             .on_click(cx.listener(|this, _, _, cx| this.start_radio(None, cx))),

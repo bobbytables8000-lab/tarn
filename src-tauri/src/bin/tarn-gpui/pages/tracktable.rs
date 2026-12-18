@@ -3,8 +3,10 @@
 //! 60-row chunks; this keeps 10k-track playlists instant).
 
 use std::rc::Rc;
+use std::sync::Arc;
 
 use gpui::{canvas, div, prelude::*, px, AnyElement, Context, MouseButton, Pixels, Point, ScrollHandle, SharedString};
+use tarn_lib::local_files::is_local;
 use tarn_lib::models::Track;
 use serde_json::json;
 
@@ -54,7 +56,12 @@ pub struct TableState {
     pub sort: Option<(SortKey, i8)>,
     pub sort_id: String,
     pub prewarmed: String,
+    /// A shared list as last sorted, so a big one is not sorted every frame.
+    sorted: Option<Sorted>,
 }
+
+/// The list as it came, how it was sorted, the result.
+type Sorted = (Arc<Vec<Track>>, (SortKey, i8), Arc<Vec<Track>>);
 
 thread_local! {
     /// Rows-container top in main-scroll content coordinates, per table.
@@ -144,6 +151,11 @@ impl Tarn {
     }
 
     pub fn render_tracks(&mut self, tracks: &[Track], o: TableOpts, cx: &mut Context<Self>) -> AnyElement {
+        self.render_tracks_shared(Arc::new(tracks.to_vec()), o, cx)
+    }
+
+    /// [`Self::render_tracks`] without a copy, for lists that can be huge.
+    pub fn render_tracks_shared(&mut self, tracks: Arc<Vec<Track>>, o: TableOpts, cx: &mut Context<Self>) -> AnyElement {
         let t = ui::theme(cx);
         // Prewarm stream resolve for the first rows.
         let key: String = tracks.iter().take(8).map(|t| t.id.as_str()).collect::<Vec<_>>().join(",");
@@ -152,12 +164,14 @@ impl Tarn {
         if st.prewarmed != key {
             st.prewarmed = key;
             if !self.off.offline {
-                for tr in tracks.iter().take(8).filter(|t| !t.id.is_empty()) {
+                for tr in tracks.iter().take(8).filter(|t| !t.id.is_empty() && !is_local(&t.id)) {
                     self.send("prefetch", json!({ "videoId": tr.id }), cx);
                 }
             }
         }
-        let ordered: Vec<Track> = match (o.sortable, sort) {
+        let had = self.tables.get(&o.id).and_then(|s| s.sorted.as_ref());
+        let ordered: Arc<Vec<Track>> = match (o.sortable, sort) {
+            (true, Some(by)) if had.is_some_and(|(l, b, _)| Arc::ptr_eq(l, &tracks) && *b == by) => had.expect("sorted").2.clone(),
             (true, Some((k, dir))) => {
                 let mut v: Vec<(usize, Option<String>, Track)> = tracks.iter().cloned().enumerate().map(|(i, t)| (i, sort_val(&t, k), t)).collect();
                 v.sort_by(|a, b| match (&a.1, &b.1) {
@@ -175,11 +189,17 @@ impl Tarn {
                         }
                     }
                 });
-                v.into_iter().map(|x| x.2).collect()
+                let out = Arc::new(v.into_iter().map(|x| x.2).collect::<Vec<_>>());
+                // Worth keeping only if the caller keeps the list too.
+                if Arc::strong_count(&tracks) > 1 {
+                    if let Some(s) = self.tables.get_mut(&o.id) {
+                        s.sorted = Some((tracks.clone(), (k, dir), out.clone()));
+                    }
+                }
+                out
             }
-            _ => tracks.to_vec(),
+            _ => tracks.clone(),
         };
-        let ordered = Rc::new(ordered);
 
         // Column widths (auto table layout: album 28% of the table).
         let tw = crate::pages::shelf::page_w();
@@ -286,10 +306,12 @@ impl Tarn {
     }
 
     #[allow(clippy::too_many_arguments)]
-    fn track_row(&mut self, all: &Rc<Vec<Track>>, i: usize, o: &TableOpts, album_w: f32, t: &Theme, cx: &mut Context<Self>) -> AnyElement {
+    fn track_row(&mut self, all: &Arc<Vec<Track>>, i: usize, o: &TableOpts, album_w: f32, t: &Theme, cx: &mut Context<Self>) -> AnyElement {
         let tr_ = &all[i];
         let cur = self.player.track.as_ref().map(|x| x.id == tr_.id).unwrap_or(false) && !tr_.id.is_empty();
-        let gone = self.off.offline && !self.off.playable.contains(&tr_.id);
+        let gone = self.gone_offline(&tr_.id);
+        // Its artist and album have no page.
+        let local = is_local(&tr_.id);
         let row_id = SharedString::from(format!("{}-r{i}", o.id));
         let (hov, dim) = (t.bg_hover, t.accent_dim);
         let mut row = div()
@@ -317,7 +339,7 @@ impl Tarn {
             row = row.on_mouse_down(MouseButton::Right, cx.listener(move |this, e: &gpui::MouseDownEvent, _, cx| ctx(this, e.position, tk.clone(), i, cx)));
             let vid = tr_.id.clone();
             row = row.on_hover(cx.listener(move |this, on: &bool, _, cx| {
-                if *on && !vid.is_empty() && !this.off.offline {
+                if *on && !vid.is_empty() && !local && !this.off.offline {
                     this.send("prefetch", json!({ "videoId": vid }), cx);
                 }
             }));
@@ -365,8 +387,7 @@ impl Tarn {
             artists = artists.child(
                 div()
                     .id(SharedString::from(format!("{}-ar{i}-{k}", o.id)))
-                    .cursor_pointer()
-                    .hover(move |s| s.text_color(tc).underline())
+                    .when(!local, |d| d.cursor_pointer().hover(move |s| s.text_color(tc).underline()))
                     .on_click(cx.listener(move |this, _, _, cx| {
                         cx.stop_propagation();
                         this.go_artist(&aid, cx)
@@ -392,8 +413,7 @@ impl Tarn {
                         .text_size(px(13.))
                         .line_height(px(18.))
                         .text_color(t.text_2)
-                        .cursor_pointer()
-                        .hover(move |s| s.text_color(tc).underline())
+                        .when(!local, |d| d.cursor_pointer().hover(move |s| s.text_color(tc).underline()))
                         .on_click(cx.listener(move |this, _, _, cx| {
                             cx.stop_propagation();
                             if let Some(id) = alid.clone() {

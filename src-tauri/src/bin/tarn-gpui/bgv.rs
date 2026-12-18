@@ -277,7 +277,7 @@ impl TarnApp {
     /// Keep the video in step with the player; call from the now playing render.
     pub fn bgv_sync(&mut self, cx: &mut Context<Self>) {
         let id = self.player.track.as_ref().map(|t| t.id.clone()).unwrap_or_default();
-        let wanted = self.settings.bg_video && self.np_layer && !id.is_empty();
+        let wanted = self.settings.bg_video && self.np_layer && !id.is_empty() && !tarn_lib::local_files::is_local(&id);
         if !wanted {
             if !self.np.bgv.req_for.is_empty() || self.np.bgv.dec.is_some() {
                 self.np.bgv.req_for.clear();

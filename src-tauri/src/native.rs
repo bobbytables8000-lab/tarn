@@ -33,6 +33,13 @@ impl Backend {
         let app = Arc::new(App::new()?);
         let bus = Bus::new();
         let host = Host::Server(bus.clone());
+        // Before the last queue is restored: it may hold local files.
+        {
+            let host = host.clone();
+            crate::local_files::init(app.store.data_dir(), move || {
+                let _ = host.emit("local", ());
+            });
+        }
         if let Some(sess) = crate::persist::load(app.store.data_dir()) {
             let mut ui = app.ui.lock();
             *ui = crate::persist::UiMem {
@@ -48,6 +55,13 @@ impl Backend {
             let cold = crate::jumplist::play_id_from_args(&args);
             tauri::async_runtime::block_on(async move { start_core(app, host, cold) });
         }
+        // Pick up files added or removed since last time, once startup is over.
+        std::thread::spawn(|| {
+            std::thread::sleep(std::time::Duration::from_secs(8));
+            if !crate::local_files::status().folders.is_empty() {
+                crate::local_files::rescan();
+            }
+        });
         crate::output::watch(app.player.clone());
         crate::discord::start(app.clone());
         if app.settings.lock().phone_remote {

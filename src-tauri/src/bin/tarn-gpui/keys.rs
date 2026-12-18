@@ -206,6 +206,7 @@ impl Tarn {
         match &self.view {
             View::Library => self.lib_filter.clone(),
             View::Downloads => self.page_filter.clone().filter(|_| !self.dl_tracks.is_empty()),
+            View::Local => self.page_filter.clone().filter(|_| !self.local.tracks.is_empty()),
             View::History => self.page_filter.clone().filter(|_| self.history.as_ref().is_some_and(|h| !h.is_empty())),
             View::Album { .. } | View::Playlist { .. } => self.page_filter.clone().filter(|_| self.collection.as_ref().is_some_and(|c| c.tracks.len() > 6)),
             _ => None,

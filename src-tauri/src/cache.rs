@@ -3,6 +3,10 @@
 //! Tracks are stored under the app data dir (`tarn/audio-cache/`) and evicted
 //! by least-recent access when the total size exceeds a configurable cap
 //! (default 1 GiB). Partial files are kept so a dropped download can resume.
+//!
+//! The user's own files (`local:` ids, see [`local_files`]) can be read through
+//! the cache but are never part of it: they get no entry, are not pinned, and
+//! nothing that writes or deletes here accepts their ids.
 
 use std::collections::HashMap;
 use std::fs;
@@ -14,6 +18,8 @@ use std::time::{SystemTime, UNIX_EPOCH};
 
 use anyhow::{anyhow, Context, Result};
 use serde::{Deserialize, Serialize};
+
+use crate::local_files;
 
 const INDEX: &str = "index.json";
 pub const DEFAULT_MAX_MB: u64 = 1024;
@@ -101,7 +107,7 @@ impl AudioCache {
     pub fn pin<I: IntoIterator<Item = String>>(&self, ids: I) {
         {
             let mut g = self.index.lock().unwrap();
-            g.pinned.extend(ids);
+            g.pinned.extend(ids.into_iter().filter(|id| !local_files::is_local(id)));
         }
         let _ = self.persist();
     }
@@ -132,12 +138,18 @@ impl AudioCache {
     }
 
     pub fn has_complete(&self, id: &str) -> bool {
+        if local_files::is_local(id) {
+            return local_files::exists(id);
+        }
         let g = self.index.lock().unwrap();
         g.items.get(id).is_some_and(|e| e.complete && e.size > 64)
     }
 
     /// Read a complete cached body, touching LRU.
     pub fn read_complete(&self, id: &str) -> Option<Vec<u8>> {
+        if local_files::is_local(id) {
+            return local_files::read(id);
+        }
         let path = {
             let mut g = self.index.lock().unwrap();
             let e = g.items.get_mut(id)?;
@@ -171,13 +183,14 @@ impl AudioCache {
         self.dir.join(format!("{}.part", safe(id)))
     }
 
+    /// Where the audio of a finished download goes (always in the cache dir).
     pub fn final_path(&self, id: &str) -> PathBuf {
         self.dir.join(format!("{}.m4a", safe(id)))
     }
 
     /// Append a chunk to the part file. Creates it if needed.
     pub fn append_part(&self, id: &str, chunk: &[u8]) -> Result<()> {
-        if chunk.is_empty() || (self.max_bytes() == 0 && !self.is_pinned(id)) {
+        if chunk.is_empty() || local_files::is_local(id) || (self.max_bytes() == 0 && !self.is_pinned(id)) {
             return Ok(());
         }
         let path = self.part_path(id);
@@ -192,7 +205,7 @@ impl AudioCache {
 
     /// Seed a part file from already-in-memory bytes (overwrite).
     pub fn write_part(&self, id: &str, bytes: &[u8]) -> Result<()> {
-        if self.max_bytes() == 0 && !self.is_pinned(id) {
+        if local_files::is_local(id) || (self.max_bytes() == 0 && !self.is_pinned(id)) {
             return Ok(());
         }
         fs::write(self.part_path(id), bytes)?;
@@ -202,6 +215,9 @@ impl AudioCache {
     /// Mark the download complete: move `.part` (or the given bytes) into the
     /// final file and record it in the index. Evicts LRU entries if needed.
     pub fn commit(&self, id: &str, bytes: &[u8]) -> Result<()> {
+        if local_files::is_local(id) {
+            return Ok(());
+        }
         if self.max_bytes() == 0 && !self.is_pinned(id) {
             let _ = fs::remove_file(self.part_path(id));
             return Ok(());
@@ -286,6 +302,9 @@ impl AudioCache {
 
     /// Drop both the complete file and any partial for this track.
     pub fn forget(&self, id: &str) {
+        if local_files::is_local(id) {
+            return;
+        }
         let _ = fs::remove_file(self.final_path(id));
         let _ = fs::remove_file(self.part_path(id));
         self.index.lock().unwrap().items.remove(id);
@@ -403,6 +422,44 @@ mod tests {
         c.remove_file("keep");
         assert!(!c.has_complete("keep"));
         assert!(!c.is_pinned("keep"));
+        let _ = fs::remove_dir_all(dir);
+    }
+
+    #[test]
+    fn local_files_are_read_but_never_touched() {
+        use crate::local_files::tests::{contents, wav, Fixture};
+        let f = Fixture::new("cache");
+        fs::write(f.music.join("a.wav"), wav(1.0, 8000, 1, &[])).unwrap();
+        fs::write(f.music.join("b.wav"), wav(1.0, 8000, 2, &[])).unwrap();
+        f.add(&f.music);
+        let before = contents(&f.music);
+        let ids: Vec<String> = crate::local_files::tracks().iter().map(|t| t.id.clone()).collect();
+        // Room for a single song, so every commit evicts.
+        let dir = tmp("local");
+        let c = cache_in(dir.clone(), 250);
+        for id in &ids {
+            assert!(c.has_complete(id));
+            assert!(before.iter().any(|(_, b)| Some(b) == c.read_complete(id).as_ref()));
+            c.pin([id.clone()]);
+            c.append_part(id, &[1; 100]).unwrap();
+            c.write_part(id, &[1; 100]).unwrap();
+            c.commit(id, &[1; 200]).unwrap();
+            assert!(!c.is_pinned(id) && c.partial(id).is_none());
+            // A repair after a damaged download, a removed download.
+            c.forget(id);
+            c.remove_file(id);
+            c.unpin([id]);
+        }
+        c.commit("x", &[2; 200]).unwrap();
+        c.commit("y", &[3; 200]).unwrap();
+        assert!(!c.has_complete("x") && c.has_complete("y"));
+        assert_eq!((c.used_bytes(), c.pinned_bytes()), (200, 0));
+        c.set_max_mb(0);
+        c.clear();
+        assert!(c.complete_unpinned().is_empty());
+        assert!(ids.iter().all(|id| c.has_complete(id)));
+        assert_eq!(contents(&f.music), before);
+        assert!(ids.iter().all(|id| c.final_path(id).starts_with(&dir) && c.part_path(id).starts_with(&dir)));
         let _ = fs::remove_dir_all(dir);
     }
 

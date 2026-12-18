@@ -65,6 +65,8 @@ pub enum View {
     History,
     #[serde(rename = "downloads")]
     Downloads,
+    #[serde(rename = "local")]
+    Local,
     #[serde(rename = "stats")]
     Stats,
     #[serde(rename = "smart")]
@@ -87,6 +89,7 @@ impl View {
             View::NewReleases => "new-releases",
             View::History => "history",
             View::Downloads => "downloads",
+            View::Local => "local",
             View::Stats => "stats",
             View::Smart => "smart",
         }
@@ -474,6 +477,7 @@ pub struct Tarn {
     pub side_q: String,
     pub liked_all: bool,
     pub dl_tracks: Vec<Track>,
+    pub local: crate::pages::local::LocalUi,
     pub exp: Option<ExportStatus>,
     pub lib_loading: bool,
     pub lib_partial: bool,
@@ -585,6 +589,7 @@ impl Tarn {
             side_q: String::new(),
             liked_all: false,
             dl_tracks: vec![],
+            local: Default::default(),
             exp: None,
             lib_loading: false,
             lib_partial: false,
@@ -1099,6 +1104,13 @@ impl Tarn {
                     cx.notify();
                 }
             }
+            // The folders were scanned, or a scan moved on.
+            "local" => {
+                if self.view == View::Local {
+                    self.load_local();
+                    cx.notify();
+                }
+            }
             "offline" => {
                 self.after(250, cx, |this, cx| this.refresh_offline(cx));
             }
@@ -1310,6 +1322,7 @@ impl Tarn {
             View::NewReleases => self.load_releases(cx),
             View::History => self.load_history(cx),
             View::Downloads => self.load_downloads(cx),
+            View::Local => self.load_local(),
             View::Stats => self.open_stats(cx),
             View::Smart => self.open_smart(cx),
             _ => {}

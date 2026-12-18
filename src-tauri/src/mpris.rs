@@ -290,7 +290,7 @@ fn run_souvlaki(app: Arc<crate::App>, hwnd: WindowHandle) -> Result<(), String> 
                         } else {
                             None
                         },
-                        cover_url: t.cover.as_deref(),
+                        cover_url: crate::local_files::media_cover(t.cover.as_deref()).as_deref(),
                     });
                     last_meta = Some(meta_key);
                 }
@@ -655,7 +655,7 @@ fn start_smtc_ui(
                                 } else {
                                     None
                                 },
-                                cover_url: t.cover.as_deref(),
+                                cover_url: crate::local_files::media_cover(t.cover.as_deref()).as_deref(),
                             }) {
                                 eprintln!("media controls: set_metadata: {e:?}");
                             }
@@ -763,7 +763,7 @@ fn smtc_update_loop_pumped(
                         } else {
                             None
                         },
-                        cover_url: t.cover.as_deref(),
+                        cover_url: crate::local_files::media_cover(t.cover.as_deref()).as_deref(),
                     });
                 }
                 if id != last_id {

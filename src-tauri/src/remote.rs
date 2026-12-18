@@ -306,7 +306,7 @@ struct RemoteState<'a> {
     repeat: &'a str,
     index: usize,
     /// Up to 50 songs from the current one on.
-    queue: &'a [Track],
+    queue: &'a [std::borrow::Cow<'a, Track>],
     queue_start: usize,
 }
 
@@ -388,8 +388,11 @@ async fn handle_conn(srv: &Server, mut sock: TcpStream) {
             let (queue, index) = app.player.queue_and_index();
             let start = index.min(queue.len());
             let end = (start + 50).min(queue.len());
+            // The page works with queue positions: ids of local files stay here.
+            let track = s.track.as_ref().map(crate::local_files::for_remote);
+            let shown: Vec<_> = queue[start..end].iter().map(crate::local_files::for_remote).collect();
             json(&mut sock, &RemoteState {
-                track: s.track.as_ref(),
+                track: track.as_deref(),
                 playing: s.playing,
                 position: s.position,
                 duration: s.duration,
@@ -399,7 +402,7 @@ async fn handle_conn(srv: &Server, mut sock: TcpStream) {
                 shuffle: s.shuffle,
                 repeat: &s.repeat,
                 index,
-                queue: &queue[start..end],
+                queue: &shown,
                 queue_start: start,
             })
             .await;
@@ -439,7 +442,11 @@ async fn handle_conn(srv: &Server, mut sock: TcpStream) {
             let l = match cached {
                 Some(l) => l,
                 None => {
-                    let l = app.ytm.lyrics(&id).await.unwrap_or_default();
+                    let l = if crate::local_files::is_local(&id) {
+                        crate::lyrics_online(app, &id).await.unwrap_or_default()
+                    } else {
+                        app.ytm.lyrics(&id).await.unwrap_or_default()
+                    };
                     *srv.lyrics.lock() = Some((id, l.clone()));
                     l
                 }

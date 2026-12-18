@@ -27,6 +27,9 @@ mod mix;
 mod transition;
 mod stats;
 mod episodes;
+// Only the native app has the page; the others just know what a local id is.
+#[cfg_attr(not(feature = "native"), allow(dead_code))]
+pub mod local_files;
 pub mod netstats;
 mod smart;
 pub mod host;
@@ -1055,9 +1058,13 @@ async fn get_lyrics(app: AppS, id: String) -> Result<Lyrics, String> {
     best
 }
 
-async fn lyrics_online(app: &App, id: &str) -> Result<Lyrics, String> {
+pub(crate) async fn lyrics_online(app: &App, id: &str) -> Result<Lyrics, String> {
     let id = id.to_string();
-    let yt = app.ytm.lyrics(&id).await.map_err(|e| e.to_string());
+    let yt = if local_files::is_local(&id) {
+        Ok(Lyrics::default())
+    } else {
+        app.ytm.lyrics(&id).await.map_err(|e| e.to_string())
+    };
     if matches!(&yt, Ok(l) if l.synced) || !app.settings.lock().lyrics_lrclib {
         return yt;
     }
@@ -1127,6 +1134,9 @@ fn whisper_clear() {
 
 #[tauri::command]
 async fn get_related(app: AppS, id: String) -> Result<Related, String> {
+    if local_files::is_local(&id) {
+        return Ok(Related::default());
+    }
     app.ytm.related(&id).await.map_err(|e| e.to_string())
 }
 
@@ -1168,7 +1178,8 @@ async fn play_song_radio(
     let seed = track.clone();
     start_playback(&app, track, vec![seed.clone()], 0).await?;
     // A podcast episode plays on its own: no song radio queued behind it.
-    if seed.is_episode {
+    // A local file has none.
+    if seed.is_episode || local_files::is_local(&seed.id) {
         return Ok(());
     }
     let app = app.inner().clone();
@@ -1272,7 +1283,8 @@ pub(crate) async fn start_playback_at(
     let id = track.id.clone();
     // Offline: only downloaded songs can play. Hop over the rest when moving
     // through the queue; refuse an explicit click with a clear reason.
-    if app.is_offline() && !app.ytm.cache.has_complete(&id) {
+    // A missing local file is not about the connection: it fails below.
+    if app.is_offline() && !local_files::is_local(&id) && !app.ytm.cache.has_complete(&id) {
         if skip_on_fail {
             let next = queue
                 .iter()
@@ -1372,6 +1384,15 @@ pub(crate) async fn start_playback_at(
         let http = app.http.clone();
         let player = app.player.clone();
         tauri::async_runtime::spawn(async move {
+            if local_files::is_cover(&url) {
+                if let Some(rgb) = local_files::cover_path(&url)
+                    .and_then(|p| std::fs::read(p).ok())
+                    .and_then(|b| color::accent_from_bytes(&b))
+                {
+                    player.set_accent(Some(rgb));
+                }
+                return;
+            }
             if let Ok(resp) = http.get(&url).send().await {
                 if let Ok(bytes) = resp.bytes().await {
                     netstats::add(netstats::Kind::Images, bytes.len());
@@ -1612,7 +1633,8 @@ async fn fetch_autoplay_more(
         .cloned();
     // After a podcast episode, autoplay stops instead of guessing at music
     // (or more talk) from it.
-    if seed_track.as_ref().is_some_and(|t| t.is_episode) {
+    // The same after a local file: YouTube does not know it.
+    if seed_track.as_ref().is_some_and(|t| t.is_episode) || local_files::is_local(seed_id) {
         return Vec::new();
     }
     let mut pool: Vec<Track> = Vec::new();
@@ -2169,8 +2191,9 @@ pub(crate) async fn advance(app: &App, user: bool) -> Result<(), String> {
             let (queue, _) = app.player.queue_and_index();
             // Hop over songs YouTube already told us are gone (removed,
             // copyright, private) instead of failing on them every time.
+            // A missing local file is tried, so the user is told about it.
             let i = (i..queue.len())
-                .find(|&k| !app.ytm.is_unavailable(&queue[k].id))
+                .find(|&k| local_files::is_local(&queue[k].id) || !app.ytm.is_unavailable(&queue[k].id))
                 .unwrap_or(i);
             if let Some(t) = queue.get(i).cloned() {
                 start_playback_at(app, t, queue, i, 0.0, false, user, true).await
@@ -2188,8 +2211,8 @@ pub(crate) async fn advance(app: &App, user: bool) -> Result<(), String> {
             let Some(id) = id else {
                 return Ok(());
             };
-            // An episode ended the queue: stop there, quietly.
-            if queue.get(index).is_some_and(|t| t.is_episode) {
+            // An episode or a local file ended the queue: stop there, quietly.
+            if queue.get(index).is_some_and(|t| t.is_episode) || local_files::is_local(&id) {
                 return Ok(());
             }
             let more = fetch_autoplay_more(&app.ytm, &app.player, &id).await;
@@ -2224,6 +2247,7 @@ async fn like_track(
     action: String,
     track: Option<Track>,
 ) -> Result<LikeState, String> {
+    local_files::youtube_only(&id).map_err(|e| e.to_string())?;
     if is_mock() {
         let st = match action.as_str() {
             "like" => LikeState {
@@ -3145,7 +3169,7 @@ fn export_mp3(
     if cfg!(mobile) {
         return Err("MP3 export is only available on desktop".into());
     }
-    if tracks.is_empty() {
+    if tracks.iter().all(|t| local_files::is_local(&t.id)) {
         return Err("Nothing to export".into());
     }
     let dir = app
@@ -3415,9 +3439,10 @@ fn maybe_blend(app: &Arc<App>) {
         if let Err(e) = result {
             eprintln!("blend: {e}");
             app.player.clear_blending();
-            // Offline and the next song isn't downloaded: don't hammer it every
-            // tick - the normal end-of-track advance will skip ahead.
-            if app.is_offline() {
+            // Offline and the next song isn't downloaded (or its local file is
+            // gone): don't hammer it every tick - the normal end-of-track
+            // advance will skip ahead.
+            if app.is_offline() || local_files::is_local(&id) {
                 *app.blend_retry.lock() =
                     Some(std::time::Instant::now() + std::time::Duration::from_secs(4));
             }
@@ -3440,7 +3465,7 @@ fn ensure_autoplay_buffer(app: &Arc<App>) {
     if snap.duration <= 1.0 || snap.position < (snap.duration - 30.0).max(0.0) {
         return;
     }
-    let Some(seed) = snap.track.as_ref().map(|t| t.id.clone()) else {
+    let Some(seed) = snap.track.as_ref().map(|t| t.id.clone()).filter(|id| !local_files::is_local(id)) else {
         return;
     };
     {
